@@ -1,0 +1,7 @@
+# ค่าจริงของแต่ละตู้ ห้าม commit
+secrets.h
+!test/sim/secrets.h
+
+# ผลลัพธ์จากการ build
+build/
+test/out/
