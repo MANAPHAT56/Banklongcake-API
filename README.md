@@ -1,26 +1,27 @@
 # Banklongcake Smart Vending System
 
-A multi-part smart vending platform for a cake business. Customers can discover cakes and vending-machine locations, order from a kiosk or mobile device, and pay digitally. Staff manage machines, products, and transactions through an admin dashboard.
+A multi-part smart vending platform for a cake business. Customers can discover cakes and vending-machine locations, scan the QR code on a machine, order on their phone, and pay with PromptPay. Staff manage machines, products, and transactions through an admin dashboard.
 
-> **Project status:** The application folders and root Git history are currently being reorganized. The Docker Compose files still refer to older folder names, so the complete stack has not been verified from a clean checkout. See [Repository status and release checklist](#repository-status-and-release-checklist) before publishing or deploying.
+> **Project status:** The application folders and root Git history are currently being reorganized. The development Docker stack uses the current folders; the production stack has not been verified. See [Repository status and release checklist](#repository-status-and-release-checklist) before publishing or deploying.
 
 ## Applications
 
 | Application | Directory | Purpose |
 | --- | --- | --- |
 | Public website | `Banklongcake-UI/` | Cake catalog, product details, machine locations, and availability |
-| Machine kiosk | `Banklongcake-Kiosk-UI/` | On-device product selection, machine registration, and checkout |
-| Mobile ordering | `Banklongcake-cDevice-UI/` | Mobile checkout opened from a kiosk order |
-| Admin dashboard | `Banklongcake-admin/` | Protected tools for managing machines, products, transactions, notifications, and registration |
+| Customer ordering | `Banklongcake-cDevice-UI/` | Page opened by the QR on a machine: choose, order, and pay on the phone |
+| Admin dashboard | `Banklongcake-admin/` | Protected tools for managing machines, products, transactions, notifications, and machine QR codes |
 | Backend API | `backend-api/` | REST API, authentication, payment flows, machine integrations, and background services |
+| Previous backend | `backend-api-oldversion/` | Copy of the backend before the QR-only redesign, for reference and rollback |
+| Machine kiosk (retired) | `Banklongcake-Kiosk-UI/` | Works only with `backend-api-oldversion/` |
 
 ## How the system fits together
 
 ```mermaid
 flowchart LR
     Website[Public website]
-    Kiosk[Machine kiosk]
-    Mobile[Mobile checkout]
+    QR[Machine QR code]
+    Mobile[Customer ordering page]
     Admin[Admin dashboard]
     API[Express API]
     DB[(MySQL / Prisma)]
@@ -30,11 +31,10 @@ flowchart LR
     Storage[ S3-compatible storage ]
 
     Website --> API
-    Kiosk --> API
+    QR --> Mobile
     Mobile --> API
     Admin --> API
-    Kiosk <-->|payment and machine updates| API
-    Mobile <-->|checkout updates| API
+    Mobile <-->|order and slot updates| API
     API --> DB
     API --> Redis
     API --> Stripe
@@ -43,6 +43,23 @@ flowchart LR
 ```
 
 The backend also includes WebSocket-based payment updates and integrations for email and operational logging. External services such as Stripe, MQTT, S3-compatible storage, Google authentication, and email require their own credentials and configuration; they are not included in this repository.
+
+## Ordering flow
+
+1. An admin opens a machine, selects the **QR หน้าตู้** tab, and prints the QR. It encodes `CUSTOMER_WEB_URL/m/<machine_uuid>` and stays the same when products or prices change.
+2. The customer scans it, chooses a slot, and creates an order. The item is reserved for 10 minutes.
+3. The customer pays the PromptPay QR shown on the phone. Stripe confirms the payment through the webhook.
+4. The backend sends the open-door command over MQTT, and the page shows the result. If the command could not be sent, the customer is told not to pay again and admins get a notification.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/admin/machines/:uuid/qr` | Machine URL with PNG and SVG QR (admin) |
+| GET | `/api/customer/machines/:uuid` | Machine and slots |
+| POST | `/api/customer/machines/:uuid/orders` | Create an order; returns the order token |
+| GET | `/api/customer/orders/current` | Order status; add `?payment=true` for the payment QR |
+| POST | `/api/customer/orders/current/cancel` | Cancel an unpaid order |
+
+Order endpoints use `Authorization: Bearer <order token>`. Live updates use the WebSocket at `/api/payments/ws`.
 
 ## Technology
 
@@ -57,7 +74,7 @@ Use Node.js and npm versions supported by the individual application dependencie
 
 ### 1. Configure the backend
 
-Create `backend-api/.env` with the required local database and service configuration. At minimum, configure the database connection, JWT secrets, CORS origins, and any integrations you plan to use. Never put production credentials in a committed file.
+Create `backend-api/.env` with the required local database and service configuration. At minimum, configure the database connection, JWT secrets, CORS origins, `CUSTOMER_WEB_URL` (the public address of the customer ordering page), and any integrations you plan to use. Never put production credentials in a committed file.
 
 ```powershell
 cd backend-api
@@ -79,7 +96,7 @@ npm install
 npm run dev
 ```
 
-Use the same commands from `Banklongcake-Kiosk-UI`, `Banklongcake-cDevice-UI`, or `Banklongcake-admin` to run the other applications. Configure each app's local Vite environment variables (for example, `VITE_API_BASE_URL`; the admin also uses `VITE_WS_URL`) to point to your local backend. Do not commit local `.env` files.
+Use the same commands from `Banklongcake-cDevice-UI` or `Banklongcake-admin` to run the other applications. Configure each app's local Vite environment variables (for example, `VITE_API_BASE_URL`; the admin also uses `VITE_WS_URL`) to point to your local backend. Do not commit local `.env` files.
 
 ### Build an application
 
@@ -89,11 +106,17 @@ From the relevant application directory:
 npm run build
 ```
 
-The kiosk, public website, mobile checkout, and admin each build independently.
+The public website, customer ordering page, and admin each build independently.
 
-## Docker status
+## Docker
 
-The root `docker-compose.development.yml` and `docker-compose.production.yml` are not currently documented as a verified one-command setup. The development Compose file still mounts older paths such as `sweet-moment-kiosk`, `cakebin-sweet-responsive`, `mobile-kiosk-app`, and `admin-dashboard`, while the current application folders use `Banklongcake-*` names. Reconcile those paths and validate the stack before relying on these Compose files.
+Run the whole system locally with sample data, simulated payments, and simulated machines. No `.env` file is needed:
+
+```powershell
+docker compose -f docker-compose.development.yml up --build -d
+```
+
+See [docker/README.md](docker/README.md) for ports, accounts, and what still blocks the production stack.
 
 ## Repository status and release checklist
 
@@ -103,7 +126,7 @@ Before presenting this repository as a clean, reproducible portfolio project:
 - Review the pending root Git changes carefully. Do not stage or publish the current mass folder deletions and additions without confirming that the migration is intentional.
 - Replace and revoke the Nginx origin certificate/private key that was committed in Git history, and remove the exposed key from repository history before making the repository public. Ignoring the file now is not sufficient to remove it from past commits.
 - Update the deployment workflow to use a restricted deployment account and key-based authentication. Review the current deployment script before enabling it on a public repository.
-- Reconcile the Docker Compose paths with the current directories, then validate both development and production configurations from a clean checkout.
+- Validate the production stack on the server; it has only been checked locally with test values.
 - Review environment templates for secrets and ensure only sanitized examples are tracked. Keep real `.env` files, API keys, passwords, and certificates out of Git.
 - Add verified screenshots and a short demo only after checking that they contain no customer data, credentials, or private operational information.
 
