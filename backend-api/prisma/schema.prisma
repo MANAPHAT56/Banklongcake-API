@@ -375,6 +375,8 @@ enum AdminActionType {
   PRODUCT_UPDATED
   PRODUCT_DELETED
   PRODUCT_RESTORED
+
+  USER_ROLE_UPDATED
 }
 
 model MachineRegistrationCode {

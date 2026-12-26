@@ -4,9 +4,11 @@ import {
   getDashboard,
   getAdminLogs,
   getMachineSlots,
+  getUsers,
   openSlot,
   openSlots,
   updateMachineStatus,
+  updateUserRole,
 } from '../controllers/adminController.js';
 import adminMachineRoutes from '../modules/admin-machines/machineRoutes.js';
 
@@ -23,5 +25,7 @@ router.get('/machines/:machineId/slots', getMachineSlots);
 router.post('/uploads/presign', createUploadPresign);
 router.get('/logs', getAdminLogs);
 router.get('/dashboard', getDashboard);
+router.get('/users', getUsers);
+router.patch('/users/:id/role', updateUserRole);
 
 export default router;

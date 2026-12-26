@@ -40,6 +40,70 @@ test('public registration always creates a USER, whatever role is sent', async (
   }
 });
 
+const setRole = (user, role, as = cookie) => request('PATCH', `/api/admin/users/${user.id}/role`, { cookie: as, body: { role } });
+
+test('an admin can grant and revoke admin access, and each change is logged', async () => {
+  const promoted = userCookie(fx.user);
+  assert.equal((await request('GET', '/api/admin/dashboard', { cookie: promoted })).status, 403);
+
+  const granted = await setRole(fx.user, 'ADMIN');
+  assert.equal(granted.status, 200);
+  assert.deepEqual(granted.body.data, { changed: true, user: { id: fx.user.id, email: fx.user.email, role: 'ADMIN' } });
+  assert.equal((await request('GET', '/api/admin/dashboard', { cookie: promoted })).status, 200);
+
+  assert.equal((await setRole(fx.user, 'ADMIN')).body.data.changed, false);
+  assert.equal((await setRole(fx.user, 'USER')).status, 200);
+  assert.equal((await request('GET', '/api/admin/dashboard', { cookie: promoted })).status, 403);
+
+  const logs = await prisma.adminLog.findMany({ where: { action: 'USER_ROLE_UPDATED' }, orderBy: { id: 'asc' } });
+  assert.deepEqual(logs.map((log) => [log.userId, log.targetId, log.details.changes.role]), [
+    [fx.admin.id, fx.user.id, { from: 'USER', to: 'ADMIN' }],
+    [fx.admin.id, fx.user.id, { from: 'ADMIN', to: 'USER' }],
+  ]);
+});
+
+test('admins can list, search and filter users without seeing passwords', async () => {
+  const list = (query, as = cookie) => request('GET', `/api/admin/users${query}`, { cookie: as });
+
+  const all = await list('?limit=1');
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.body.data.pagination, { page: 1, limit: 1, total: 2, totalPages: 2 });
+  assert.deepEqual(Object.keys(all.body.data.users[0]).sort(), ['created_at', 'email', 'id', 'role']);
+
+  const emails = async (query) => (await list(query)).body.data.users.map((user) => user.email);
+  assert.deepEqual(await emails('?role=ADMIN'), [fx.admin.email]);
+  assert.deepEqual(await emails('?search=USER@'), [fx.user.email]);
+  assert.deepEqual(await emails('?search=nobody'), []);
+
+  assert.equal((await list('?role=OWNER')).status, 400);
+  assert.equal((await list('', null)).status, 401);
+  assert.equal((await list('', userCookie(fx.user))).status, 403);
+});
+
+test('role changes reject non-admins, bad input and unknown users', async () => {
+  assert.equal((await setRole(fx.user, 'ADMIN', null)).status, 401);
+  assert.equal((await setRole(fx.user, 'ADMIN', userCookie(fx.user))).status, 403);
+  for (const role of ['admin', 'OWNER', ['ADMIN'], undefined]) assert.equal((await setRole(fx.user, role)).status, 400);
+  for (const id of ['abc', '0', '-1', '9999999999']) assert.equal((await setRole({ id }, 'ADMIN')).status, 400);
+  assert.equal((await request('PATCH', `/api/admin/users/${fx.user.id}/role`, { cookie })).status, 400);
+  assert.equal((await setRole({ id: 2147483647 }, 'ADMIN')).status, 404);
+  assert.equal((await prisma.user.findUnique({ where: { id: fx.user.id } })).role, 'USER');
+  assert.equal(await prisma.adminLog.count(), 0);
+});
+
+test('the last admin can never be removed, even by simultaneous requests', async () => {
+  const last = await setRole(fx.admin, 'USER');
+  assert.equal(last.status, 409);
+
+  await setRole(fx.user, 'ADMIN');
+  const results = await Promise.all([
+    setRole(fx.user, 'USER', cookie),
+    setRole(fx.admin, 'USER', userCookie(fx.user)),
+  ]);
+  assert.equal(results.filter((res) => res.status === 200).length, 1);
+  assert.equal(await prisma.user.count({ where: { role: 'ADMIN' } }), 1);
+});
+
 test('dashboard numbers come from the database', async () => {
   await prisma.slot.updateMany({ where: { machineId: fx.machineB.id, slotNumber: 1 }, data: { stockQuantity: 0 } });
   await prisma.slot.updateMany({ where: { machineId: fx.machineB.id, slotNumber: 7 }, data: { productId: null } });

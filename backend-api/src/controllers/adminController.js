@@ -1,5 +1,6 @@
 import { getDashboardSummary } from '../services/dashboardService.js';
 import * as adminService from '../services/adminService.js';
+import * as userRoleService from '../services/userRoleService.js';
 import { createPresignedUpload } from '../services/s3Service.js';
 import { success } from '../utils/apiResponse.js';
 import { resolveMachineRef } from '../utils/resolveMachine.js';
@@ -128,6 +129,26 @@ export async function createUploadPresign(req, res, next) {
 export async function getDashboard(req, res, next) {
   try {
     return success(res, await getDashboardSummary());
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getUsers(req, res, next) {
+  try {
+    return success(res, await userRoleService.listUsers(req.query));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateUserRole(req, res, next) {
+  try {
+    const result = await userRoleService.updateUserRole({
+      ...userRoleService.parseUserRoleInput(req.params.id, req.body),
+      audit: { userId: req.user.id, ipAddress: req.ip, userAgent: req.headers['user-agent'] },
+    });
+    return success(res, result);
   } catch (err) {
     next(err);
   }
