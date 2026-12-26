@@ -46,6 +46,7 @@ async function getMachineName(machineId, tx = prisma) {
 function notificationInclude() {
   return {
     machine: { select: { id: true, name: true, location: true } },
+    readBy: { select: { id: true, email: true } },
     items: {
       orderBy: [{ status: 'asc' }, { slotNumber: 'asc' }, { createdAt: 'asc' }],
       include: {
@@ -79,6 +80,8 @@ async function broadcastNotification(notification, { eventKind, slotNumber = nul
       title: notification.title,
       message: notification.message,
       isRead: notification.isRead,
+      readAt: notification.readAt,
+      readBy: notification.readBy ?? null,
       resolvedAt: notification.resolvedAt,
       createdAt: notification.createdAt,
       updatedAt: notification.updatedAt,
@@ -724,6 +727,29 @@ export async function completeAllOutOfStockItems(notificationId, { userId = null
     userId,
     confirmRestock,
   });
+}
+
+/** OUT_OF_STOCK ต้องรับทราบทีละช่อง จึงไม่เปลี่ยนที่นี่ ถ้ามีคนอ่านก่อนแล้วให้คงชื่อคนแรก */
+export async function markNotificationRead(id, userId) {
+  const notificationId = Number(id);
+  const { count } = await prisma.notification.updateMany({
+    where: { id: notificationId, isRead: false, type: { not: 'OUT_OF_STOCK' } },
+    data: { isRead: true, readAt: new Date(), readById: userId },
+  });
+  const notification = await fetchNotification(notificationId);
+  if (count > 0) await broadcastNotification(notification, { eventKind: 'notification.read' });
+  return notification;
+}
+
+export async function markAllNotificationsRead({ type, userId }) {
+  if (type === 'OUT_OF_STOCK') return { count: 0 };
+
+  const unread = await prisma.notification.findMany({
+    where: { isRead: false, resolvedAt: null, type: type && type !== 'ALL' ? type : { not: 'OUT_OF_STOCK' } },
+    select: { id: true },
+  });
+  for (const { id } of unread) await markNotificationRead(id, userId);
+  return { count: unread.length };
 }
 
 export async function resolveMachineError(machineId) {

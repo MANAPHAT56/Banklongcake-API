@@ -94,3 +94,26 @@ export async function resetFixtures() {
 export const findSlot = (machine, slotNumber) => prisma.slot.findUnique({
   where: { machineId_slotNumber: { machineId: machine.id, slotNumber } },
 });
+
+/** เปิด Server-Sent Events แล้วอ่านเหตุการณ์ทีละรายการ */
+export async function openEventStream(path, cookie) {
+  const abort = new AbortController();
+  const response = await fetch(`${baseUrl}${path}`, { headers: { Cookie: cookie }, signal: abort.signal });
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  return {
+    async next() {
+      for (;;) {
+        const end = buffer.indexOf('\n\n');
+        if (end >= 0) {
+          const block = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          if (block.startsWith('data: ')) return JSON.parse(block.slice(6));
+        } else {
+          buffer += (await reader.read()).value;
+        }
+      }
+    },
+    close: () => abort.abort(),
+  };
+}

@@ -52,6 +52,7 @@ export async function listNotifications({ type, unreadOnly, includeResolved, sea
       orderBy: { createdAt: 'desc' },
       include: {
         machine: { select: { id: true, name: true, location: true } },
+        readBy: { select: { id: true, email: true } },
         items: {
           orderBy: [{ status: 'asc' }, { slotNumber: 'asc' }, { createdAt: 'asc' }],
           include: {
@@ -81,6 +82,7 @@ export async function getNotificationById(id) {
     where: { id: Number(id) },
     include: {
       machine: { select: { id: true, name: true, location: true } },
+      readBy: { select: { id: true, email: true } },
       items: {
         orderBy: [{ status: 'asc' }, { slotNumber: 'asc' }, { createdAt: 'asc' }],
         include: {
@@ -91,37 +93,3 @@ export async function getNotificationById(id) {
     },
   });
 }
-
-// ─── Mark read ─────────────────────────────────────────────
-
-export async function markNotificationRead(id) {
-  const exists = await prisma.notification.findUnique({
-    where: { id: Number(id) },
-  });
-
-  if (!exists) return null;
-
-  if (exists.type === 'OUT_OF_STOCK') {
-    return exists;
-  }
-
-  return prisma.notification.update({
-    where: { id: Number(id) },
-    data:  { isRead: true },
-  });
-}
-
-// ─── Mark all read ─────────────────────────────────────────
-
-export async function markAllNotificationsRead({ type }) {
-  if (type === 'OUT_OF_STOCK') return { count: 0 };
-
-  const where = { isRead: false, resolvedAt: null, type: { not: 'OUT_OF_STOCK' } };
-  if (type && type !== 'ALL') where.type = type;
-
-  return prisma.notification.updateMany({
-    where,
-    data: { isRead: true },
-  });
-}
-

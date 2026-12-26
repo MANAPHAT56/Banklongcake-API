@@ -5,6 +5,8 @@ import {
   completeAllOutOfStockItems,
   completeOutOfStockItemById,
   forceResolveNotificationById,
+  markAllNotificationsRead,
+  markNotificationRead,
 } from '../services/notificationService.js';
 import {
   logNotificationForceResolved,
@@ -100,9 +102,7 @@ export async function resolveNotif(req, res, next) {
 // PATCH /api/admin/notifications/:id/read
 export async function markRead(req, res, next) {
   try {
-    const updated = await notificationQueryService.markNotificationRead(
-      req.params.id,
-    );
+    const updated = await markNotificationRead(req.params.id, req.user.id);
 
     if (!updated) {
       return res.status(404).json({ success: false, message: 'Not found' });
@@ -119,9 +119,7 @@ export async function markAllRead(req, res, next) {
   try {
     const { type } = req.query;
 
-    const result = await notificationQueryService.markAllNotificationsRead({
-      type,
-    });
+    const result = await markAllNotificationsRead({ type, userId: req.user.id });
 
     res.json({ success: true, count: result.count });
   } catch (err) {
