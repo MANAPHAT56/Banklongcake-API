@@ -1,232 +1,151 @@
+import { LATE_PAYMENT_MS } from '../config/orders.js';
 import { prisma } from '../lib/prisma.js';
 import { logWebhookEvent } from './loggingService.js';
 import { publishOpenDoorByCustomer } from './mqttService.js';
 import { broadcastMachineStatus } from '../routes/machineStream.js'; // หรือ sseAdmin.js แล้วแต่ path
-import {
-  buildPaymentUpdatedPayload,
-  notifyPaymentUpdated,
-} from './paymentEventService.js';
+import { notifyOrder } from './paymentEventService.js';
 import { createError } from '../utils/errors.js';
-import { handleOutOfStock } from './notificationService.js';
+import { retryOnDeadlock } from '../utils/retryOnDeadlock.js';
+import { handleOutOfStock, handleUnfulfilledPayment } from './notificationService.js';
+import { lockSlot } from './slotStatusService.js';
 import { applyProductAnalyticsOnSuccess } from './productAnalyticsService.js';
-import { invalidateMobileSessionForTransaction } from './mobileSessionService.js';
 import { sendPayoutNotificationEmail } from './emailService.js';
 
-export async function handlePaymentIntentSucceeded(paymentIntent) {
-  const paymentIntentId = paymentIntent.id;
-  const metadata = paymentIntent.metadata ?? {};
-  const transactionId = metadata.transaction_id
-    ? Number.parseInt(metadata.transaction_id, 10)
-    : null;
+/** จ่ายสินค้าเฉพาะรายการที่ยังรอชำระอยู่และเงินเข้าทันเวลา นอกนั้นบันทึกยอดไว้แล้วให้แอดมินจัดการ */
+function refuseToDispense(order, slot) {
+  if (order.paymentStatus !== 'PENDING') return 'LATE_PAYMENT';
+  if (Date.now() - order.createdAt.getTime() > LATE_PAYMENT_MS) return 'LATE_PAYMENT';
+  if (!slot || slot.status === 'UNAVAILABLE') return 'SLOT_UNAVAILABLE';
+  if (slot.stockQuantity < 1) return 'OUT_OF_STOCK';
+  return null;
+}
 
-  let transaction = null;
+async function findOrderForIntent(paymentIntent) {
+  const transactionId = Number.parseInt(paymentIntent.metadata?.transaction_id, 10);
+  const order = (transactionId && await prisma.transaction.findUnique({ where: { id: transactionId } }))
+    || await prisma.transaction.findFirst({ where: { stripePaymentIntentId: paymentIntent.id } });
 
-  if (transactionId && !Number.isNaN(transactionId)) {
-    transaction = await prisma.transaction.findUnique({
-      where: { id: transactionId },
-    });
-  }
-
-  if (!transaction) {
-    transaction = await prisma.transaction.findFirst({
-      where: { stripePaymentIntentId: paymentIntentId },
-    });
-  }
-
-  if (!transaction) {
+  if (!order) {
     logWebhookEvent('warn', 'webhook.transaction_not_found', 'No transaction matched PaymentIntent', {
-      payment_intent_id: paymentIntentId,
-      metadata,
+      payment_intent_id: paymentIntent.id,
+      metadata: paymentIntent.metadata,
     });
     throw createError('Transaction not found for PaymentIntent', 404, 'TRANSACTION_NOT_FOUND');
   }
+  return order;
+}
 
-  if (transaction.paymentStatus === 'SUCCEEDED') {
-    logWebhookEvent('info', 'webhook.duplicate', 'Payment already processed (idempotent skip)', {
-      transaction_id: transaction.id,
-      payment_intent_id: paymentIntentId,
-    });
-    notifyPaymentUpdated(
-      buildPaymentUpdatedPayload({
-        transaction_id: transaction.id,
-        payment_status: 'SUCCEEDED',
-        machine_id: transaction.machineId,
-        slot_number: transaction.slotNumber,
-      }),
-    );
-    return { transaction_id: transaction.id, already_processed: true };
+/** บันทึกเงินเข้าและตัด stock ใน transaction เดียว คืน null ถ้า webhook นี้เคยประมวลผลแล้ว */
+async function recordPayment(tx, { id, machineId, slotNumber }, paymentIntentId) {
+  // ล็อกช่องก่อนเสมอ (ลำดับเดียวกับการสั่งซื้อ) การปิดช่องกับการตัด stock จึงเกิดพร้อมกันไม่ได้
+  const slot = await lockSlot(tx, machineId, slotNumber);
+  const order = await tx.transaction.findUniqueOrThrow({ where: { id } });
+  if (order.paymentStatus === 'SUCCEEDED') return null;
+
+  const refusal = refuseToDispense(order, slot);
+  const { count } = await tx.transaction.updateMany({
+    where: { id, paymentStatus: order.paymentStatus },
+    data: {
+      paymentStatus: 'SUCCEEDED',
+      stripePaymentIntentId: paymentIntentId,
+      ...(refusal ? { dispenseStatus: 'NOT_DISPENSED', dispenseCode: refusal } : {}),
+    },
+  });
+  if (count === 0) {
+    // มีคำสั่งอื่นเปลี่ยนรายการนี้ไประหว่างทาง: เริ่มใหม่แล้วตัดสินจากสถานะล่าสุด
+    // ต้องเป็น 5xx เพราะ 4xx ทำให้ Stripe ไม่ส่งซ้ำ
+    throw createError('Transaction changed during payment', 503, 'TRANSACTION_CONFLICT');
   }
 
-  const machineId = Number(metadata.machine_id ?? transaction.machineId);
-  const slotNumber = Number(metadata.slot_number ?? transaction.slotNumber);
-
-  const result = await prisma.$transaction(async (tx) => {
-    const updated = await tx.transaction.updateMany({
-      where: {
-        id: transaction.id,
-        paymentStatus: 'PENDING',
-      },
-      data: {
-        paymentStatus: 'SUCCEEDED',
-        stripePaymentIntentId: paymentIntentId,
-      },
-    });
-
-    if (updated.count === 0) {
-      const current = await tx.transaction.findUnique({ where: { id: transaction.id } });
-      if (current?.paymentStatus === 'SUCCEEDED') {
-        return { transaction_id: transaction.id, already_processed: true };
-      }
-      throw createError('Transaction is not in a payable state', 409, 'INVALID_TRANSACTION_STATE');
-    }
-
-    const slot = await tx.slot.findUnique({
-      where: {
-        machineId_slotNumber: {
-          machineId,
-          slotNumber,
-        },
-      },
-    });
-
-    if (!slot) {
-      throw createError(`Slot ${slotNumber} not found during fulfillment`, 404, 'SLOT_NOT_FOUND');
-    }
-
-    if (slot.stockQuantity < 1) {
-      logWebhookEvent('warn', 'webhook.stock_already_empty', 'Payment succeeded but slot stock is zero', {
-        transaction_id: transaction.id,
-        machine_id: machineId,
-        slot_number: slotNumber,
-      });
-      throw createError('Out of stock', 400, 'OUT_OF_STOCK');
-    } else {
-      await tx.slot.update({
-        where: { id: slot.id },
-        data: { stockQuantity: { decrement: 1 } },
-      });
-    }
-
-    const succeededTx = await tx.transaction.findUnique({
-      where: { id: transaction.id },
-      select: { productId: true, amount: true, quantity: true },
-    });
-
-    if (succeededTx) {
-      await applyProductAnalyticsOnSuccess(tx, {
-        productId: succeededTx.productId,
-        amount: succeededTx.amount,
-        quantity: succeededTx.quantity,
-      });
-
-      await tx.machine.update({
-        where: { id: machineId },
-        data: {
-          salesCount: { increment: succeededTx.quantity ?? 1 },
-          totalRevenue: { increment: succeededTx.amount },
-          lastTransactionAt: new Date(),
-        },
-      });
-    }
-
-    return { transaction_id: transaction.id, already_processed: false };
-  });
-
-  logWebhookEvent('info', 'webhook.payment_fulfilled', 'PromptPay payment fulfilled and stock decremented', {
-    transaction_id: result.transaction_id,
-    payment_intent_id: paymentIntentId,
-    machine_id: machineId,
-    slot_number: slotNumber,
-    already_processed: result.already_processed,
-  });
-
-if (!result.already_processed) {
-  // ── SSE: broadcast stock update ──────────────────────────
-const updatedSlot = await prisma.slot.findUnique({
-    where: { machineId_slotNumber: { machineId, slotNumber } },
-    select: { 
-      id: true, 
-      stockQuantity: true, 
-      productId: true, // 👈 เพิ่มบรรทัดนี้ เพื่อดึง ID สินค้าออกมาด้วย
-      product: { select: { name: true } } 
-    },
-  });
-  await broadcastMachineStatus(machineId, {
-    type: 'stock_update',
-    slotNumber,
-    slotId: updatedSlot?.id ?? null,
-    stock: updatedSlot?.stockQuantity ?? 0,
-  });
-
-  const updatedMachine = await prisma.machine.findUnique({
+  if (!refusal) await tx.slot.update({ where: { id: slot.id }, data: { stockQuantity: { decrement: 1 } } });
+  await applyProductAnalyticsOnSuccess(tx, { productId: order.productId, amount: order.amount, quantity: order.quantity });
+  await tx.machine.update({
     where: { id: machineId },
-    select: {
-      salesCount: true,
-      totalRevenue: true,
-      lastTransactionAt: true,
+    data: {
+      salesCount: { increment: order.quantity ?? 1 },
+      totalRevenue: { increment: order.amount },
+      lastTransactionAt: new Date(),
     },
   });
+  return { refusal };
+}
+
+async function openDoor(order) {
+  const context = { transaction_id: order.id, machine_id: order.machineId, slot_number: order.slotNumber };
+  let failure = null;
+  try {
+    const { topic } = await publishOpenDoorByCustomer(order.machineId, order.slotNumber);
+    logWebhookEvent('info', 'webhook.mqtt_command_sent', 'Open door MQTT command published', { ...context, topic });
+  } catch (err) {
+    failure = err.code ?? 'MQTT_PUBLISH_ERROR';
+    logWebhookEvent('error', 'webhook.mqtt_command_failed', 'Payment succeeded but MQTT publish failed', { ...context, error: err.message, code: failure });
+  }
+  await prisma.transaction.update({
+    where: { id: order.id },
+    data: { dispenseStatus: failure ? 'NOT_DISPENSED' : 'COMMAND_SENT', dispenseCode: failure },
+  });
+  return failure;
+}
+
+async function broadcastSale({ machineId, slotNumber }, dispensedStock) {
+  const [slot, machine] = await Promise.all([
+    prisma.slot.findUnique({
+      where: { machineId_slotNumber: { machineId, slotNumber } },
+      select: { id: true, stockQuantity: true, productId: true, product: { select: { name: true } } },
+    }),
+    prisma.machine.findUnique({
+      where: { id: machineId },
+      select: { salesCount: true, totalRevenue: true, lastTransactionAt: true },
+    }),
+  ]);
 
   await broadcastMachineStatus(machineId, {
     type: 'sales_metrics_update',
-    sales_count: updatedMachine?.salesCount ?? 0,
-    total_revenue: Number(updatedMachine?.totalRevenue ?? 0),
-    last_transaction_at: updatedMachine?.lastTransactionAt ?? null,
+    sales_count: machine?.salesCount ?? 0,
+    total_revenue: Number(machine?.totalRevenue ?? 0),
+    last_transaction_at: machine?.lastTransactionAt ?? null,
   });
+  if (!dispensedStock) return;
 
-  // ── Notification: OUT_OF_STOCK ────────────────────────────
- if ((updatedSlot?.stockQuantity ?? 0) === 0) {
-    await handleOutOfStock({
-      machineId,
-      slotNumber,
-      productId: updatedSlot?.productId ?? null,       // 👈 เพิ่มบรรทัดนี้
-      productName: updatedSlot?.product?.name ?? null, 
-    });
-  }
-  try {
-    const mqttResult = await publishOpenDoorByCustomer(machineId, slotNumber);
-    result.mqtt = {
-      published: true,
-      topic: mqttResult.topic,
-      payload: mqttResult.payload,
-    };
-
-    logWebhookEvent('info', 'webhook.mqtt_command_sent', 'Open door MQTT command published', {
-      transaction_id: result.transaction_id,
-      machine_id: machineId,
-      slot_number: slotNumber,
-      topic: mqttResult.topic,
-    });
-  } catch (err) {
-    result.mqtt = {
-      published: false,
-      error: err.message,
-      code: err.code ?? 'MQTT_PUBLISH_ERROR',
-    };
-
-    logWebhookEvent('error', 'webhook.mqtt_command_failed', 'Payment succeeded but MQTT publish failed', {
-      transaction_id: result.transaction_id,
-      machine_id: machineId,
-      slot_number: slotNumber,
-      error: err.message,
-      code: err.code ?? 'MQTT_PUBLISH_ERROR',
-    });
+  await broadcastMachineStatus(machineId, {
+    type: 'stock_update', slotNumber, slotId: slot?.id ?? null, stock: slot?.stockQuantity ?? 0,
+  });
+  if (slot?.stockQuantity === 0) {
+    await handleOutOfStock({ machineId, slotNumber, productId: slot.productId, productName: slot.product?.name ?? null });
   }
 }
 
-  notifyPaymentUpdated(
-    buildPaymentUpdatedPayload({
-      transaction_id: result.transaction_id,
-      payment_status: 'SUCCEEDED',
-      machine_id: machineId,
-      slot_number: slotNumber,
-      mqtt: result.mqtt ?? null,
-    }),
-  );
+export async function handlePaymentIntentSucceeded(paymentIntent) {
+  const order = await findOrderForIntent(paymentIntent);
+  const { id, machineId, slotNumber } = order;
 
-  await invalidateMobileSessionForTransaction(result.transaction_id);
+  const recorded = await retryOnDeadlock(() => prisma.$transaction((tx) => recordPayment(tx, order, paymentIntent.id)));
+  if (!recorded) {
+    logWebhookEvent('info', 'webhook.duplicate', 'Payment already processed (idempotent skip)', {
+      transaction_id: id, payment_intent_id: paymentIntent.id,
+    });
+    return { transaction_id: id, already_processed: true };
+  }
 
-  return result;
+  const code = recorded.refusal ?? await openDoor(order);
+  const dispenseStatus = code ? 'NOT_DISPENSED' : 'COMMAND_SENT';
+  logWebhookEvent(code ? 'error' : 'info', 'webhook.payment_recorded', 'PromptPay payment recorded', {
+    transaction_id: id, payment_intent_id: paymentIntent.id, machine_id: machineId, slot_number: slotNumber, dispense_status: dispenseStatus, code,
+  });
+  await notifyOrder(id, { payment_status: 'SUCCEEDED', dispense_status: dispenseStatus });
+
+  // เงินและผลการจ่ายสินค้าบันทึกแล้ว การแจ้งแอดมินที่ล้มเหลวต้องไม่ทำให้ Stripe ส่งซ้ำ
+  const followUps = await Promise.allSettled([
+    broadcastSale(order, !recorded.refusal),
+    code ? handleUnfulfilledPayment({ machineId, slotNumber, transactionId: id, code }) : null,
+  ]);
+  for (const { status, reason } of followUps) {
+    if (status === 'rejected') {
+      logWebhookEvent('error', 'webhook.follow_up_failed', 'Payment recorded but an admin update failed', { transaction_id: id, error: reason.message });
+    }
+  }
+
+  return { transaction_id: id, already_processed: false, dispense_status: dispenseStatus, dispense_code: code };
 }
 
 export async function upsertPayoutFromWebhook(payoutObj, eventType) {
@@ -320,34 +239,12 @@ export async function processStripeEvent(event) {
       const transactionIdRaw = obj.metadata?.transaction_id;
       const parsedId = transactionIdRaw ? Number.parseInt(transactionIdRaw, 10) : null;
 
-      let machineId = null;
-      let slotNumber = null;
-
-      if (parsedId && !Number.isNaN(parsedId)) {
-        const updated = await prisma.transaction.updateMany({
-          where: {
-            id: parsedId,
-            paymentStatus: 'PENDING',
-          },
+      if (parsedId) {
+        const { count } = await prisma.transaction.updateMany({
+          where: { id: parsedId, paymentStatus: 'PENDING' },
           data: { paymentStatus: 'FAILED' },
         });
-
-        if (updated.count > 0) {
-          const tx = await prisma.transaction.findUnique({ where: { id: parsedId } });
-          machineId = tx?.machineId ?? null;
-          slotNumber = tx?.slotNumber ?? null;
-        }
-      }
-
-      if (parsedId && !Number.isNaN(parsedId)) {
-        notifyPaymentUpdated(
-          buildPaymentUpdatedPayload({
-            transaction_id: parsedId,
-            payment_status: 'FAILED',
-            machine_id: machineId,
-            slot_number: slotNumber,
-          }),
-        );
+        if (count > 0) await notifyOrder(parsedId, { payment_status: 'FAILED' });
       }
 
       logWebhookEvent('warn', 'webhook.payment_failed', 'PaymentIntent failed', {

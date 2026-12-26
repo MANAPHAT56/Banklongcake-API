@@ -9,7 +9,9 @@ import {
   getLatestTelemetryMap,
 } from '../../services/telemetryService.js';
 import { updateMachineSlot as updateMachineSlotAllocation } from '../../services/adminService.js';
+import { parseSlotStatusInput, updateSlotStatus } from '../../services/slotStatusService.js';
 import { publishMachineCommand } from '../../services/mqttService.js';
+import { buildMachineQr } from '../../services/qrService.js';
 
 import {
   formatMachineAdmin,
@@ -22,7 +24,6 @@ const UUID_REGEX =
 
 const SERVICE_STATUSES = ['ACTIVE', 'INACTIVE', 'MAINTENANCE'];
 const CONNECTION_STATUSES = ['ONLINE', 'STALE', 'OFFLINE'];
-const REGISTRATION_STATUSES = ['REGISTERED', 'UNREGISTERED'];
 const OPERATIONAL_STATES = [
   'IDLE',
   'PAYMENT_PENDING',
@@ -56,8 +57,6 @@ const SORT_FIELDS = {
   created_at: 'createdAt',
   updatedAt: 'updatedAt',
   updated_at: 'updatedAt',
-  registrationStatus: 'registrationStatus',
-  registration_status: 'registrationStatus',
 };
 
 function assertMachineUuid(uuid) {
@@ -207,7 +206,6 @@ export async function listMachines(req, res, next) {
     const province = String(req.query.province ?? '').trim();
     const serviceStatus = req.query.serviceStatus ?? req.query.service_status ?? req.query.status;
     const connectionStatus = req.query.connectionStatus ?? req.query.connection_status;
-    const registrationStatus = req.query.registrationStatus ?? req.query.registration_status;
     const includeDeleted = req.query.include_deleted === 'true';
 
     const where = {
@@ -215,7 +213,6 @@ export async function listMachines(req, res, next) {
       ...(province ? { province } : {}),
       ...(SERVICE_STATUSES.includes(serviceStatus) ? { status: serviceStatus } : {}),
       ...(CONNECTION_STATUSES.includes(connectionStatus) ? { connectionStatus } : {}),
-      ...(REGISTRATION_STATUSES.includes(registrationStatus) ? { registrationStatus } : {}),
       ...(search ? {
         OR: [
           { name: { contains: search } },
@@ -428,3 +425,42 @@ export async function updateMachineSlot(req, res, next) {
   }
 }
 
+export async function updateMachineSlotStatus(req, res, next) {
+  try {
+    const input = parseSlotStatusInput(req.params.slotNumber, req.body);
+    const machine = await findMachineByUuid(req.params.uuid);
+
+    const result = await updateSlotStatus({
+      machineId: machine.id,
+      ...input,
+      audit: {
+        userId: req.user.id,
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      },
+    });
+
+    return success(res, {
+      slot: result.slot,
+      changed: result.changed,
+      machine: {
+        machine_uuid: machine.uuid,
+        name: machine.name,
+        connection_status: machine.connectionStatus,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** QR ถาวรของตู้: ลูกค้าสแกนแล้วเข้าหน้าสั่งซื้อของตู้นี้ */
+export async function getMachineQr(req, res, next) {
+  try {
+    assertMachineUuid(req.params.uuid);
+    const { uuid } = await resolveMachineRef(req.params.uuid);
+    return success(res, await buildMachineQr(uuid));
+  } catch (err) {
+    next(err);
+  }
+}

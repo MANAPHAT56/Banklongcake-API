@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { broadcastAdminEvent } from '../routes/machineStream.js';
 
+const UNFULFILLED_PAYMENT_PREFIX = 'payment:';
 const SLOT_NOTIFICATION_TYPES = new Set(['OUT_OF_STOCK']);
 
 function activeDedupKey(machineId, type) {
@@ -108,6 +109,11 @@ async function findActiveNotification(machineId, type, tx = prisma) {
       machineId: Number(machineId),
       type,
       resolvedAt: null,
+      // แจ้งเตือนคืนเงินเป็นของรายการซื้อ ไม่ใช่ของเครื่อง จึงห้ามปิดอัตโนมัติเมื่อเครื่องกลับมา IDLE
+      OR: [
+        { activeDedupKey: null },
+        { NOT: { activeDedupKey: { startsWith: UNFULFILLED_PAYMENT_PREFIX } } },
+      ],
     },
     include: notificationInclude(),
     orderBy: { createdAt: 'desc' },
@@ -347,6 +353,35 @@ export async function handleMachineError({ machineId, errorMessage }) {
       activeDedupKey: activeDedupKey(parsedMachineId, 'ERROR'),
       title: buildTitle('ERROR', machineName),
       message: errorMessage ?? buildMessage('ERROR', machineName, 0),
+    },
+    include: notificationInclude(),
+  });
+
+  await broadcastNotification(created, { eventKind: 'notification.created', shouldAlert: true });
+  return created;
+}
+
+/** ลูกค้าจ่ายเงินแล้วแต่ไม่ได้สินค้า: ต้องมีคนคืนเงิน/ส่งของเอง แจ้งเสมอแม้ตู้อยู่ในโหมดซ่อมบำรุง */
+const UNFULFILLED_REASONS = {
+  SLOT_UNAVAILABLE: 'ช่องถูกปิดใช้งาน',
+  OUT_OF_STOCK: 'สินค้าในช่องหมด',
+  LATE_PAYMENT: 'เงินเข้าหลังรายการหมดเวลาหรือถูกยกเลิก',
+};
+
+export async function handleUnfulfilledPayment({ machineId, slotNumber, transactionId, code }) {
+  const parsedMachineId = Number(machineId);
+  const key = `${UNFULFILLED_PAYMENT_PREFIX}${transactionId}`;
+  const existing = await prisma.notification.findUnique({ where: { activeDedupKey: key } });
+  if (existing) return existing;
+
+  const machineName = await getMachineName(parsedMachineId);
+  const created = await prisma.notification.create({
+    data: {
+      type: 'ERROR',
+      machineId: parsedMachineId,
+      activeDedupKey: key,
+      title: `ต้องตรวจสอบการชำระเงิน - ${machineName}`,
+      message: `รายการ #${transactionId} ชำระเงินแล้ว แต่ช่อง ${slotNumber} ไม่ได้จ่ายสินค้า (${UNFULFILLED_REASONS[code] ?? 'ส่งคำสั่งเปิดช่องไปที่ตู้ไม่สำเร็จ สต็อกถูกตัดแล้ว'}) กรุณาคืนเงินหรือส่งมอบสินค้าให้ลูกค้า`,
     },
     include: notificationInclude(),
   });

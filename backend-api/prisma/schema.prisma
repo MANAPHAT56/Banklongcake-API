@@ -9,6 +9,18 @@ datasource db {
 
 // ─── Enums ───────────────────────────────────────────────────────────────────
 
+// สถานะการใช้งานช่อง (แอดมินเปิด/ปิด) แยกจากจำนวน stock
+enum SlotStatus {
+  AVAILABLE
+  UNAVAILABLE
+}
+
+// ผลหลังชำระเงิน: COMMAND_SENT = ส่งคำสั่งเปิดช่องแล้ว (ไม่ได้ยืนยันว่าลูกค้าหยิบสินค้า)
+enum DispenseStatus {
+  COMMAND_SENT
+  NOT_DISPENSED
+}
+
 enum PaymentStatus {
   PENDING
   SUCCEEDED
@@ -111,6 +123,7 @@ model Machine {
   deletedAt            DateTime?                    @map("deleted_at")
   createdAt            DateTime                     @default(now()) @map("created_at")
   updatedAt            DateTime                     @updatedAt @map("updated_at")
+  /// kioskSecret, registrationStatus และตาราง registration ไม่ถูกใช้แล้ว เก็บไว้เพราะมีข้อมูลเดิม
   kioskSecret          String?                      @unique @map("kiosk_secret") @db.VarChar(64)
   registrationStatus   MachineRegistrationStatus    @default(UNREGISTERED) @map("registration_status")
   registrationRequests MachineRegistrationRequest[]
@@ -163,8 +176,13 @@ model Slot {
   slotNumber    Int      @map("slot_number")
   productId     Int?     @map("product_id")
   stockQuantity Int      @default(0) @map("stock_quantity")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  status          SlotStatus @default(AVAILABLE)
+  statusReason    String?    @map("status_reason") @db.VarChar(255)
+  statusUpdatedAt DateTime?  @map("status_updated_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   machine Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
   product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
@@ -172,6 +190,7 @@ model Slot {
   @@unique([machineId, slotNumber])
   @@index([machineId])
   @@index([productId])
+  @@index([status])
   @@map("slots")
 }
 
@@ -183,6 +202,9 @@ model Transaction {
   amount                Decimal       @db.Decimal(10, 2)
   paymentStatus         PaymentStatus @default(PENDING) @map("payment_status")
   stripePaymentIntentId String?       @map("stripe_payment_intent_id") @db.VarChar(255)
+
+  dispenseStatus DispenseStatus? @map("dispense_status")
+  dispenseCode   String?         @map("dispense_code") @db.VarChar(50)
 
   productName     String  @map("product_name") @db.VarChar(150)
   productImageUrl String? @map("product_image_url") @db.VarChar(500)
@@ -200,14 +222,17 @@ model Transaction {
   @@index([paymentStatus])
   @@index([paymentStatus, productId])
   @@index([stripePaymentIntentId])
+  @@index([dispenseStatus])
   @@index([paymentStatus, createdAt]) // 👈 เพิ่มอันนี้ครับ
   @@map("transactions")
 }
 
-model MobileSession {
+/// สิทธิ์เข้าถึงรายการหนึ่งของลูกค้าหนึ่งเครื่อง (ชื่อตารางและคอลัมน์ kiosk_id คงเดิมเพื่อไม่ต้องย้ายข้อมูล)
+model OrderSession {
   id            String    @id @default(uuid()) @db.Char(36)
+  /// SHA-256 ของ token ที่ลูกค้าถือ ไม่เก็บ token จริง
   secret        String    @unique @db.VarChar(96)
-  kioskId       Int       @map("kiosk_id")
+  machineId     Int       @map("kiosk_id")
   transactionId Int       @unique @map("transaction_id")
   expiresAt     DateTime  @map("expires_at")
   completedAt   DateTime? @map("completed_at")
@@ -215,7 +240,7 @@ model MobileSession {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  @@index([kioskId])
+  @@index([machineId])
   @@index([transactionId])
   @@index([expiresAt])
   @@map("mobile_sessions")

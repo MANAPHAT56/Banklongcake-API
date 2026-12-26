@@ -1,13 +1,20 @@
 import { Router } from 'express';
-import { listMachines } from '../controllers/adminController.js';
-import { getMachineById } from '../controllers/machineController.js';
-import { getSlotsByMachineId } from '../controllers/slotController.js';
+import {
+  cancelCurrentOrder, getCurrentOrder, getMachine, listMachines, mockPayCurrentOrder, postOrder,
+} from '../controllers/customerController.js';
+import { orderRateLimit } from '../middleware/orderRateLimit.js';
 
 const router = Router();
 
-// Public customer-facing machine discovery routes for cakebin-sweet-responsive.
+// เปิดสาธารณะ: หน้าเว็บจาก QR และเว็บค้นหาตู้
 router.get('/machines', listMachines);
-router.get('/machines/:machineId', getMachineById);
-router.get('/machines/:machineId/slots', getSlotsByMachineId);
+router.get('/machines/:machineRef', getMachine);
+router.get('/machines/:machineRef/slots', getMachine); // ชื่อเดิมที่เว็บค้นหาตู้ใช้อยู่
+router.post('/machines/:machineRef/orders', orderRateLimit, postOrder);
+
+// ใช้ token ของรายการใน Authorization: Bearer
+router.get('/orders/current', getCurrentOrder);
+router.post('/orders/current/cancel', cancelCurrentOrder);
+router.post('/orders/current/mock-pay', mockPayCurrentOrder);
 
 export default router;

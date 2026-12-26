@@ -8,6 +8,7 @@ import {
 } from '../utils/resolveMachine.js';
 import { applyLatestTelemetry, getLatestTelemetry, getLatestTelemetryMap } from './telemetryService.js';
 import { buildPublicImageUrl, normalizeImageKey } from '../utils/imageUrl.js';
+import { formatSlotStatus } from './slotStatusService.js';
 const MACHINE_STATUSES = ['ACTIVE', 'INACTIVE', 'MAINTENANCE'];
 const CONNECTION_STATUSES = ['ONLINE', 'STALE', 'OFFLINE'];
 const OPERATIONAL_STATES = [
@@ -181,7 +182,15 @@ export async function getAdminMachineSlots(machineId) {
     const slot = slotMap.get(slotNumber);
 
     if (!slot) {
-      return { id: null, slot_number: slotNumber, stock_quantity: 0, product: null };
+      return {
+        id: null,
+        slot_number: slotNumber,
+        stock_quantity: 0,
+        status: null,
+        status_reason: null,
+        status_updated_at: null,
+        product: null,
+      };
     }
 
     const product = slot.product && !slot.product.isDeleted
@@ -198,6 +207,7 @@ export async function getAdminMachineSlots(machineId) {
       id:             slot.id,
       slot_number:    slot.slotNumber,
       stock_quantity: slot.stockQuantity,
+      ...formatSlotStatus(slot),
       product,
     };
   });
@@ -284,6 +294,7 @@ export async function updateMachineSlot(machineId, slotNumber, payload, auditCon
       id:             slot.id,
       slot_number:    slot.slotNumber,
       stock_quantity: slot.stockQuantity,
+      ...formatSlotStatus(slot),
       old_price:      oldPrice,
       product: {
         id:          slot.product.id,
@@ -358,9 +369,6 @@ export async function listMachines(options = {}) {
   const connectionStatus = options.connectionStatus && CONNECTION_STATUSES.includes(options.connectionStatus)
     ? options.connectionStatus
     : null;
-  const registrationStatus = ['REGISTERED', 'UNREGISTERED'].includes(options.registrationStatus)
-    ? options.registrationStatus
-    : null;
   const province = String(options.province ?? '').trim();
   const includeDeleted = options.includeDeleted === true;
 
@@ -368,7 +376,6 @@ export async function listMachines(options = {}) {
     ...(includeDeleted ? {} : { isDeleted: false }),
     ...(status ? { status } : {}),
     ...(connectionStatus ? { connectionStatus } : {}),
-    ...(registrationStatus ? { registrationStatus } : {}),
     ...(province ? { province } : {}),
     ...(search
       ? {

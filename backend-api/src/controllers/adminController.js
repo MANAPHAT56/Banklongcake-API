@@ -1,3 +1,4 @@
+import { getDashboardSummary } from '../services/dashboardService.js';
 import * as adminService from '../services/adminService.js';
 import { createPresignedUpload } from '../services/s3Service.js';
 import { success } from '../utils/apiResponse.js';
@@ -124,6 +125,14 @@ export async function createUploadPresign(req, res, next) {
   }
 }
 
+export async function getDashboard(req, res, next) {
+  try {
+    return success(res, await getDashboardSummary());
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getAdminLogs(req, res, next) {
   try {
     const { page, limit, action } = req.query;
@@ -142,25 +151,6 @@ export async function getAdminLogs(req, res, next) {
       action:    action || undefined,
     });
 
-    return success(res, result);
-  } catch (err) {
-    next(err);
-  }
-}
-export async function listMachines(req, res, next) {
-  try {
-    const result = await adminService.listMachines({
-      page: req.query.page,
-      limit: req.query.limit,
-      search: req.query.search,
-      province: req.query.province,
-      status: req.query.status,
-      connectionStatus: req.query.connectionStatus ?? req.query.connection_status,
-      registrationStatus: req.query.registrationStatus ?? req.query.registration_status,
-      sortBy: req.query.sortBy ?? req.query.sort_by,
-      sortOrder: req.query.sortOrder ?? req.query.sort_order,
-      includeDeleted: req.query.include_deleted === 'true',
-    });
     return success(res, result);
   } catch (err) {
     next(err);

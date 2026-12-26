@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createUploadPresign,
+  getDashboard,
   getAdminLogs,
   getMachineSlots,
   openSlot,
@@ -21,5 +22,6 @@ router.post('/machines/:machineId/open-slots', openSlots);
 router.get('/machines/:machineId/slots', getMachineSlots);
 router.post('/uploads/presign', createUploadPresign);
 router.get('/logs', getAdminLogs);
+router.get('/dashboard', getDashboard);
 
 export default router;

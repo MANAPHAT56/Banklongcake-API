@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js';
 import { formatMachineCustomerSlots } from '../utils/resolveMachine.js';
 import { buildPublicImageUrl } from '../utils/imageUrl.js';
+import { getReservedBySlot } from './orderService.js';
 
 const SLOT_COUNT = 12;
 
@@ -19,16 +20,19 @@ function formatProduct(product) {
   };
 }
 
-function formatSlot(slot) {
+function formatSlot(slot, reserved = 0) {
   return {
     id:             slot.id,
     slot_number:    slot.slotNumber,
-    stock_quantity: slot.stockQuantity,
+    // จำนวนที่ลูกค้าคนนี้ซื้อได้จริง ไม่นับชิ้นที่คนอื่นกำลังชำระเงิน
+    stock_quantity: Math.max(0, slot.stockQuantity - reserved),
+    status:         slot.status,
     product:        formatProduct(slot.product),
   };
 }
 
-export async function getMachineSlotsWithProducts(machineId) {
+/** ข้อมูลตู้และช่องสำหรับลูกค้า */
+export async function getCustomerMachine(machineId) {
   const machine = await prisma.machine.findUnique({
     where: { id: machineId },
     select: {
@@ -54,6 +58,7 @@ export async function getMachineSlotsWithProducts(machineId) {
     orderBy: { slotNumber: 'asc' },
   });
 
+  const reserved = await getReservedBySlot(machineId);
   const slotMap = new Map(slots.map((slot) => [slot.slotNumber, slot]));
 
   const normalizedSlots = Array.from({ length: SLOT_COUNT }, (_, index) => {
@@ -61,13 +66,14 @@ export async function getMachineSlotsWithProducts(machineId) {
     const existing = slotMap.get(slotNumber);
 
     if (existing) {
-      return formatSlot(existing);
+      return formatSlot(existing, reserved.get(slotNumber));
     }
 
     return {
       id:             null,
       slot_number:    slotNumber,
       stock_quantity: 0,
+      status:         null,
       product:        null,
     };
   });

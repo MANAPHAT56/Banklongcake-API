@@ -1,20 +1,20 @@
 import { prisma } from '../lib/prisma.js';
+import { orderExpiresAt } from '../config/orders.js';
 import { createError } from '../utils/errors.js';
 import { buildPublicImageUrl } from '../utils/imageUrl.js';
 
 function formatTransaction(transaction) {
-  const createdAt = transaction.createdAt; // ← เพิ่มบรรทัดนี้
-  const expiresAt = new Date(createdAt.getTime() + 15 * 60 * 1000);
-
   return {
     transaction_id: transaction.id,
     machine_uuid: transaction.machine?.uuid ?? null,
     slot_number: transaction.slotNumber,
     amount: Number(transaction.amount),
     payment_status: transaction.paymentStatus,
+    dispense_status: transaction.dispenseStatus,
+    dispense_code: transaction.dispenseCode,
     stripe_payment_intent_id: transaction.stripePaymentIntentId,
     created_at: transaction.createdAt.toISOString(),
-    expires_at: expiresAt.toISOString(),
+    expires_at: orderExpiresAt(transaction.createdAt).toISOString(),
     updated_at: transaction.updatedAt.toISOString(),
     product_id: transaction.productId,
     product_name: transaction.productName,

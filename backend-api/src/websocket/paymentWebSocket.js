@@ -1,123 +1,46 @@
 import { WebSocketServer } from 'ws';
-import { getTransactionStatus } from '../services/transactionService.js';
+import { logger } from '../lib/logger.js';
+import { getOrderByToken } from '../services/orderService.js';
+import { joinRoom, leaveRooms, machineRoom, orderRoom } from '../services/paymentEventService.js';
 import { resolveMachineRef } from '../utils/resolveMachine.js';
-import {
-  buildPaymentUpdatedPayload,
-  subscribeToRoom,
-  unsubscribeSocket,
-} from '../services/paymentEventService.js';
-import { logApplication } from '../services/loggingService.js';
 
 const WS_PATH = '/api/payments/ws';
+const MAX_MESSAGE_BYTES = 4096;
+
+/**
+ * { action: 'subscribe', machine_uuid } ได้สถานะช่องของตู้ (ข้อมูลสาธารณะ)
+ * { action: 'subscribe', order_token }  ได้ผลการชำระเงินของรายการตัวเอง
+ */
+async function handleMessage(ws, raw) {
+  const message = JSON.parse(raw.toString());
+  if (message?.action === 'ping') return ws.send(JSON.stringify({ type: 'pong' }));
+  if (message?.action !== 'subscribe') throw new Error('Unknown action');
+
+  if (message.machine_uuid) {
+    const { id } = await resolveMachineRef(message.machine_uuid);
+    await joinRoom(machineRoom(id), ws);
+  }
+  if (message.order_token) {
+    const { id } = await getOrderByToken(String(message.order_token));
+    await joinRoom(orderRoom(id), ws);
+  }
+  // ปิดไประหว่างรอฐานข้อมูล: close event ผ่านไปแล้วจึงต้องเก็บเอง
+  if (ws.readyState !== ws.OPEN) return leaveRooms(ws);
+  return ws.send(JSON.stringify({ type: 'subscribed' }));
+}
 
 export function attachPaymentWebSocket(httpServer) {
-  const wss = new WebSocketServer({ server: httpServer, path: WS_PATH });
+  const wss = new WebSocketServer({ server: httpServer, path: WS_PATH, maxPayload: MAX_MESSAGE_BYTES });
 
   wss.on('connection', (ws) => {
-    ws.on('message', async (raw) => {
-      let data;
-      try {
-        data = JSON.parse(raw.toString());
-      } catch {
-        ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON' }));
-        return;
-      }
-
-      if (data.action === 'ping') {
-        ws.send(JSON.stringify({ type: 'pong' }));
-        return;
-      }
-
-      if (data.action !== 'subscribe') {
-        ws.send(JSON.stringify({ type: 'error', message: 'Unknown action' }));
-        return;
-      }
-
-      let subscribed = false;
-
-      if (data.transaction_id) {
-        const transactionId = Number.parseInt(data.transaction_id, 10);
-        if (!Number.isInteger(transactionId) || transactionId < 1) {
-          ws.send(JSON.stringify({ type: 'error', message: 'transaction_id is invalid' }));
-          return;
-        }
-
-        subscribeToRoom(`transaction:${transactionId}`, ws);
-
-        try {
-          const current = await getTransactionStatus(transactionId);
-          ws.send(
-            JSON.stringify(
-              buildPaymentUpdatedPayload({
-                transaction_id: current.transaction_id,
-                payment_status: current.payment_status,
-                machine_id: current.machine_id,
-                slot_number: current.slot_number,
-              }),
-            ),
-          );
-        } catch (err) {
-          ws.send(
-            JSON.stringify({
-              type: 'error',
-              message: err.message ?? 'Failed to load transaction',
-              code: err.code ?? 'TRANSACTION_ERROR',
-            }),
-          );
-        }
-
-        logApplication('info', 'payments.ws.subscribed', 'Client subscribed to transaction updates', {
-          transaction_id: transactionId,
-        });
-        subscribed = true;
-      }
-      
-      if (data.machine_id || data.machine_uuid) {
-        let machineId;
-        if (data.machine_uuid) {
-          try {
-            const resolved = await resolveMachineRef(data.machine_uuid);
-            machineId = resolved.id;
-          } catch (err) {
-            ws.send(JSON.stringify({ type: 'error', message: 'invalid machine_uuid' }));
-            return;
-          }
-        } else {
-          machineId = Number.parseInt(data.machine_id, 10);
-        }
-
-        if (!Number.isInteger(machineId) || machineId < 1) {
-          ws.send(JSON.stringify({ type: 'error', message: 'machine_id is invalid' }));
-          return;
-        }
-
-        subscribeToRoom(`machine:${machineId}`, ws);
-        
-        logApplication('info', 'payments.ws.subscribed', 'Client subscribed to machine updates', {
-          machine_id: machineId,
-        });
-        subscribed = true;
-      }
-      
-      if (!subscribed) {
-        ws.send(JSON.stringify({ type: 'error', message: 'transaction_id or machine_id is required' }));
-        return;
-      }
+    ws.on('message', (raw) => {
+      handleMessage(ws, raw).catch((err) => {
+        logger.warn('payments.ws.rejected', 'WebSocket message rejected', { code: err.code ?? null });
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'error', code: err.code ?? 'INVALID_MESSAGE' }));
+      });
     });
-
-    ws.on('close', () => {
-      unsubscribeSocket(ws);
-    });
-
-    ws.on('error', () => {
-      unsubscribeSocket(ws);
-    });
-  });
-
-  wss.on('listening', () => {
-    logApplication('info', 'payments.ws.ready', 'Payment WebSocket server ready', {
-      path: WS_PATH,
-    });
+    ws.on('close', () => leaveRooms(ws));
+    ws.on('error', () => leaveRooms(ws));
   });
 
   return wss;
