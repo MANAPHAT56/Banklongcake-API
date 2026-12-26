@@ -63,5 +63,5 @@ docker compose -f docker-compose.production.yml --env-file .env.production up --
 ก่อนใช้งานจริง:
 
 1. push เข้า `main` จะ deploy เฉพาะ backend และรัน migration อัตโนมัติ (`.github/workflows/deploy.yml`) หน้าเว็บและ nginx ต้องสั่ง `up` เอง
-2. `prisma migrate deploy` ใช้กับฐานเดิมได้ แต่ล้มเหลวบนฐานว่าง เพราะไม่มี migration ที่สร้างตาราง `admin_logs`
+2. `prisma migrate deploy` ใช้ได้ทั้งฐานเดิมและฐานว่าง สำรองฐานข้อมูลจริงก่อน deploy ทุกครั้ง
 3. `docker/nginx/certs/origin.key` เคยถูก commit ลง git ให้ออกใบรับรองใหม่และยกเลิกใบเดิม

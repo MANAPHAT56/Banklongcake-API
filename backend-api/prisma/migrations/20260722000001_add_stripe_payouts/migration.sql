@@ -1,5 +1,6 @@
+-- 20260722000000 สร้างตารางนี้ด้วยแล้ว จึงต้องใช้ IF NOT EXISTS เพื่อให้รันบนฐานว่างได้
 -- CreateTable
-CREATE TABLE `stripe_payouts` (
+CREATE TABLE IF NOT EXISTS `stripe_payouts` (
     `id` INTEGER NOT NULL AUTO_INCREMENT,
     `stripe_payout_id` VARCHAR(255) NOT NULL,
     `amount` DECIMAL(12, 2) NOT NULL,

@@ -176,7 +176,7 @@ npm run e2e:server
 1. **แก้ในโค้ดแล้ว:** `POST /api/auth/register` เคยรับ `role` จากผู้เรียก ตอนนี้สร้างได้เฉพาะ `USER` ระบบจริงยังมีช่องโหว่จนกว่าจะ deploy และควรตรวจว่ามีบัญชี ADMIN แปลกปลอมหรือไม่
 2. `Banklongcake-Kiosk-UI` อยู่นอกขอบเขต ยังแสดงช่องที่ปิดว่าซื้อได้ แต่ backend ปฏิเสธ
 3. ไม่มีการคืนเงินอัตโนมัติเมื่อจ่ายเงินแล้วไม่ได้สินค้า
-4. `prisma migrate deploy` บนฐานว่างล้มเหลวที่ migration เดิม `20260622120000_notification_item_history` เพราะไม่มี migration ใดสร้างตาราง `admin_logs`
+4. **แก้แล้ว:** `prisma migrate deploy` เคยล้มเหลวบนฐานว่าง เพราะบางตารางและคอลัมน์เคยเพิ่มด้วย `db push` ตอนนี้มี migration ครบ (`20260622110000_add_admin_logs`, `20261226000004_sync_schema_for_new_databases`)
 5. ข้อความ validation บางส่วนใน Admin ยังเป็นภาษาอังกฤษ
 6. Repo ของ Admin และ Device UI เก็บ `node_modules` ใน git การแก้ dependency จึงทำให้ diff ใหญ่ ผมจึงคง `framer-motion` ใน Admin ไว้แม้ไม่ได้ใช้แล้ว
 7. Component เก่าที่ไม่ได้ใช้ใน Device UI และโค้ดแปลงวิดีโอใน `NotifContext.jsx` ของ Admin ยังไม่ได้ลบ
