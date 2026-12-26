@@ -17,6 +17,7 @@
 | `Alert` | เรื่องที่ต้องรู้ในหน้า | ข้อผิดพลาดของฟอร์มอยู่ใกล้ปุ่มบันทึก |
 | `Dialog` `ConfirmDialog` | งานสั้นหรือยืนยัน | ปิดไม่ได้ระหว่าง `busy`; `drawer` สำหรับแผงด้านข้าง |
 | `Tabs` | มุมมองของข้อมูลเดียวกัน | รองรับลูกศร Home และ End |
+| `FilterBar` | ตัวกรองเหนือรายการ | ช่องค้นหาเห็นตลอด ที่เหลือพับไว้หลังปุ่ม "ตัวกรอง" ส่ง `activeCount` เสมอ |
 | `Pagination` `PageHeader` `Facts` `ProductImage` | โครงหน้า | |
 | `Skeleton` `EmptyState` `ErrorState` | โหลด ว่าง ผิดพลาด | `ErrorState` รับ `onRetry` |
 
