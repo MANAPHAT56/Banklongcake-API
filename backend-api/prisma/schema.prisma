@@ -205,6 +205,10 @@ model Transaction {
 
   dispenseStatus DispenseStatus? @map("dispense_status")
   dispenseCode   String?         @map("dispense_code") @db.VarChar(50)
+  /// รหัสคำสั่งเปิดช่องที่ส่งไปตู้ ใช้จับคู่ผลที่ตู้ส่งกลับ
+  dispenseCommandId String? @unique @map("dispense_command_id") @db.Char(36)
+  /// เวลาที่ตู้รายงานว่าจ่ายไฟกลอนแล้ว ไม่ได้ยืนยันว่าลูกค้าหยิบสินค้า
+  doorOpenedAt DateTime? @map("door_opened_at")
 
   productName     String  @map("product_name") @db.VarChar(150)
   productImageUrl String? @map("product_image_url") @db.VarChar(500)

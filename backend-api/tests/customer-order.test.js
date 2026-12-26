@@ -7,6 +7,8 @@ import {
   findSlot, placeOrder, prisma, request, resetFixtures, startApp, stopApp, stripe, userCookie, websocketUrl,
 } from './helpers/app.js';
 import { handlePaymentIntentSucceeded, processStripeEvent } from '../src/services/webhookService.js';
+import { recordDispenseResult } from '../src/services/dispenseResultService.js';
+import { handleUnfulfilledPayment } from '../src/services/notificationService.js';
 import { expireTransactions } from '../src/workers/expireTransactionsWorker.js';
 
 let fx;
@@ -256,4 +258,77 @@ test('ORDER-017 live updates reach the order owner only', async () => {
   await closed;
   assert.deepEqual(b.received.map(({ type }) => type), ['subscribed', 'SLOT_STATUS_UPDATED']);
   for (const { ws } of [a, b, guess]) ws.close();
+});
+
+// ─── ผลที่ตู้ส่งกลับ ───────────────────────────────────────────────────────────
+
+/** รายการที่จ่ายแล้วและส่งคำสั่งไปที่ broker แล้ว รอผลจากตู้ */
+async function paidAndSent(slotNumber = 1) {
+  const placed = await order(slotNumber);
+  await handlePaymentIntentSucceeded(placed.intent); // test ไม่มี MQTT จึงตั้งผลการส่งเอง
+  await prisma.notification.deleteMany();
+  const row = await prisma.transaction.update({
+    where: { id: placed.id }, data: { dispenseStatus: 'COMMAND_SENT', dispenseCode: null },
+  });
+  return { ...placed, commandId: row.dispenseCommandId };
+}
+const view = async (token) => {
+  const { dispense_status: status, door_opened: opened } = (await current(token)).body.data.order;
+  return [status, opened];
+};
+const report = (machine, commandId, operationalState) => recordDispenseResult(String(machine.id), { commandId, operationalState });
+
+test('DOOR-001 the machine confirms the door and a late refusal changes nothing', async () => {
+  const { token, commandId } = await paidAndSent();
+  assert.deepEqual(await view(token), ['COMMAND_SENT', false]);
+  assert.equal(await report(fx.machineA, commandId, 'DOOR_OPEN_CUSTOMER'), true);
+  assert.deepEqual(await view(token), ['COMMAND_SENT', true]);
+  const { doorOpenedAt } = await prisma.transaction.findFirst();
+  await report(fx.machineA, commandId, 'IDLE');
+  await report(fx.machineA, commandId, 'ERROR');
+  assert.deepEqual(await view(token), ['COMMAND_SENT', true]);
+  assert.deepEqual((await prisma.transaction.findFirst()).doorOpenedAt, doorOpenedAt);
+  assert.equal(await prisma.notification.count(), 0);
+});
+
+test('DOOR-002 a refusal by the machine tells the customer and the admin once', async () => {
+  const { token, id, commandId } = await paidAndSent();
+  await report(fx.machineA, commandId, 'ERROR');
+  await report(fx.machineA, commandId, 'ERROR');
+  assert.deepEqual(await view(token), ['NOT_DISPENSED', false]);
+  assert.equal((await prisma.transaction.findUnique({ where: { id } })).dispenseCode, 'MACHINE_REJECTED');
+  const notes = await prisma.notification.findMany();
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].message, new RegExp(`#${id} .*ตู้ไม่ได้เปิดช่อง`));
+});
+
+test('DOOR-003 the machine settles an order the broker did not confirm', async () => {
+  const unconfirmed = async (slotNumber) => {
+    const paid = await paidAndSent(slotNumber);
+    await prisma.transaction.update({ where: { id: paid.id }, data: { dispenseStatus: 'NOT_DISPENSED', dispenseCode: 'MQTT_UNCONFIRMED' } });
+    await handleUnfulfilledPayment({ machineId: fx.machineA.id, slotNumber, transactionId: paid.id, code: 'MQTT_UNCONFIRMED' });
+    return paid;
+  };
+  const opened = await unconfirmed(1);
+  await report(fx.machineA, opened.commandId, 'DOOR_OPEN_CUSTOMER');
+  assert.deepEqual(await view(opened.token), ['COMMAND_SENT', true]);
+
+  const refused = await unconfirmed(2);
+  await report(fx.machineA, refused.commandId, 'ERROR');
+  assert.deepEqual(await view(refused.token), ['NOT_DISPENSED', false]);
+  const note = await prisma.notification.findFirst({ where: { message: { contains: `#${refused.id} ` } } });
+  assert.match(note.message, /ตู้ไม่ได้เปิดช่อง/);
+});
+
+test('DOOR-004 results from another machine, admin commands and refused payments are ignored', async () => {
+  const { token, commandId } = await paidAndSent();
+  assert.equal(await report(fx.machineB, commandId, 'ERROR'), false);
+  assert.equal(await report(fx.machineA, 'an-admin-command', 'ERROR'), false);
+  assert.equal(await report(fx.machineA, undefined, 'IDLE'), false);
+  assert.deepEqual(await view(token), ['COMMAND_SENT', false]);
+
+  const late = await order(2);
+  await setStock(2, 0);
+  await handlePaymentIntentSucceeded(late.intent);
+  assert.equal((await prisma.transaction.findUnique({ where: { id: late.id } })).dispenseCommandId, null);
 });

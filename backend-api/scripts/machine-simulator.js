@@ -41,7 +41,7 @@ client.on('message', (topic, message) => {
   const machineId = topic.split('/')[1];
   const command = JSON.parse(message.toString());
   console.log(`machine ${machineId}:`, command);
-  publish(machineId, { operationalState: command.operationalState, slot: command.slot, adminId: command.adminId });
-  setTimeout(() => publish(machineId, { operationalState: 'IDLE' }), DOOR_OPEN_MS);
+  publish(machineId, { operationalState: command.operationalState, slot: command.slot, adminId: command.adminId, commandId: command.commandId });
+  setTimeout(() => publish(machineId, { operationalState: 'IDLE', commandId: command.commandId }), DOOR_OPEN_MS);
 });
 setInterval(heartbeat, HEARTBEAT_MS);

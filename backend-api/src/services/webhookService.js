@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { LATE_PAYMENT_MS } from '../config/orders.js';
 import { prisma } from '../lib/prisma.js';
 import { logWebhookEvent } from './loggingService.js';
@@ -43,12 +44,13 @@ async function recordPayment(tx, { id, machineId, slotNumber }, paymentIntentId)
   if (order.paymentStatus === 'SUCCEEDED') return null;
 
   const refusal = refuseToDispense(order, slot);
+  const commandId = refusal ? null : randomUUID();
   const { count } = await tx.transaction.updateMany({
     where: { id, paymentStatus: order.paymentStatus },
     data: {
       paymentStatus: 'SUCCEEDED',
       stripePaymentIntentId: paymentIntentId,
-      ...(refusal ? { dispenseStatus: 'NOT_DISPENSED', dispenseCode: refusal } : {}),
+      ...(refusal ? { dispenseStatus: 'NOT_DISPENSED', dispenseCode: refusal } : { dispenseCommandId: commandId }),
     },
   });
   if (count === 0) {
@@ -67,24 +69,27 @@ async function recordPayment(tx, { id, machineId, slotNumber }, paymentIntentId)
       lastTransactionAt: new Date(),
     },
   });
-  return { refusal };
+  return { refusal, commandId };
 }
 
-async function openDoor(order) {
-  const context = { transaction_id: order.id, machine_id: order.machineId, slot_number: order.slotNumber };
+/** คืนเหตุผลที่ไม่ได้จ่ายสินค้า หรือ null ถ้าส่งคำสั่งแล้ว */
+async function openDoor(order, commandId) {
+  const context = { transaction_id: order.id, machine_id: order.machineId, slot_number: order.slotNumber, command_id: commandId };
   let failure = null;
   try {
-    const { topic } = await publishOpenDoorByCustomer(order.machineId, order.slotNumber);
+    const { topic } = await publishOpenDoorByCustomer(order.machineId, order.slotNumber, commandId);
     logWebhookEvent('info', 'webhook.mqtt_command_sent', 'Open door MQTT command published', { ...context, topic });
   } catch (err) {
     failure = err.code ?? 'MQTT_PUBLISH_ERROR';
     logWebhookEvent('error', 'webhook.mqtt_command_failed', 'Payment succeeded but MQTT publish failed', { ...context, error: err.message, code: failure });
   }
-  await prisma.transaction.update({
-    where: { id: order.id },
+  // ผลจากตู้อาจมาถึงก่อนบรรทัดนี้ ต้องไม่เขียนทับ
+  await prisma.transaction.updateMany({
+    where: { id: order.id, dispenseStatus: null },
     data: { dispenseStatus: failure ? 'NOT_DISPENSED' : 'COMMAND_SENT', dispenseCode: failure },
   });
-  return failure;
+  const { dispenseCode } = await prisma.transaction.findUniqueOrThrow({ where: { id: order.id }, select: { dispenseCode: true } });
+  return dispenseCode;
 }
 
 async function broadcastSale({ machineId, slotNumber }, dispensedStock) {
@@ -127,7 +132,7 @@ export async function handlePaymentIntentSucceeded(paymentIntent) {
     return { transaction_id: id, already_processed: true };
   }
 
-  const code = recorded.refusal ?? await openDoor(order);
+  const code = recorded.refusal ?? await openDoor(order, recorded.commandId);
   const dispenseStatus = code ? 'NOT_DISPENSED' : 'COMMAND_SENT';
   logWebhookEvent(code ? 'error' : 'info', 'webhook.payment_recorded', 'PromptPay payment recorded', {
     transaction_id: id, payment_intent_id: paymentIntent.id, machine_id: machineId, slot_number: slotNumber, dispense_status: dispenseStatus, code,

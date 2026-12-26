@@ -365,23 +365,35 @@ export async function handleMachineError({ machineId, errorMessage }) {
 const UNFULFILLED_REASONS = {
   SLOT_UNAVAILABLE: 'ช่องถูกปิดใช้งาน',
   OUT_OF_STOCK: 'สินค้าในช่องหมด',
+  MACHINE_REJECTED: 'ตู้ไม่ได้เปิดช่อง เพราะคำสั่งไปถึงช้า หรือช่องกำลังเปิดให้รายการอื่น สต็อกถูกตัดแล้ว',
   LATE_PAYMENT: 'เงินเข้าหลังรายการหมดเวลาหรือถูกยกเลิก',
+  MQTT_UNCONFIRMED: 'ไม่ได้รับการยืนยันว่าคำสั่งเปิดช่องไปถึง ประตูอาจเปิดแล้วหรือเปิดภายหลัง ให้ตรวจที่ตู้ก่อน สต็อกถูกตัดแล้ว',
 };
 
 export async function handleUnfulfilledPayment({ machineId, slotNumber, transactionId, code }) {
   const parsedMachineId = Number(machineId);
   const key = `${UNFULFILLED_PAYMENT_PREFIX}${transactionId}`;
   const existing = await prisma.notification.findUnique({ where: { activeDedupKey: key } });
-  if (existing) return existing;
-
   const machineName = await getMachineName(parsedMachineId);
+  const message = `รายการ #${transactionId} ชำระเงินแล้ว แต่ช่อง ${slotNumber} ไม่ได้จ่ายสินค้า (${UNFULFILLED_REASONS[code] ?? 'ส่งคำสั่งเปิดช่องไปที่ตู้ไม่สำเร็จ สต็อกถูกตัดแล้ว'}) กรุณาคืนเงินหรือส่งมอบสินค้าให้ลูกค้า`;
+
+  if (existing) {
+    // ตู้เพิ่งยืนยันว่าไม่ได้เปิด แทนข้อความเดิมที่บอกว่าอาจเปิดแล้ว
+    if (code !== 'MACHINE_REJECTED' || existing.message === message) return existing;
+    const updated = await prisma.notification.update({
+      where: { id: existing.id }, data: { message }, include: notificationInclude(),
+    });
+    await broadcastNotification(updated, { eventKind: 'notification.updated', shouldAlert: false });
+    return updated;
+  }
+
   const created = await prisma.notification.create({
     data: {
       type: 'ERROR',
       machineId: parsedMachineId,
       activeDedupKey: key,
       title: `ต้องตรวจสอบการชำระเงิน - ${machineName}`,
-      message: `รายการ #${transactionId} ชำระเงินแล้ว แต่ช่อง ${slotNumber} ไม่ได้จ่ายสินค้า (${UNFULFILLED_REASONS[code] ?? 'ส่งคำสั่งเปิดช่องไปที่ตู้ไม่สำเร็จ สต็อกถูกตัดแล้ว'}) กรุณาคืนเงินหรือส่งมอบสินค้าให้ลูกค้า`,
+      message,
     },
     include: notificationInclude(),
   });

@@ -55,6 +55,7 @@ export async function formatOrder(order, paymentIntent = null) {
     product: { name: order.productName, image_url: buildPublicImageUrl(order.productImageUrl) },
     payment_status: order.paymentStatus,
     dispense_status: customerDispenseStatus(order),
+    door_opened: order.doorOpenedAt !== null,
     created_at: order.createdAt.toISOString(),
     expires_at: orderExpiresAt(order.createdAt).toISOString(),
     // สร้างรูปเองจากข้อมูลพร้อมเพย์ เพื่อให้ลูกค้าบันทึกลงเครื่องแล้วเปิดในแอปธนาคารได้

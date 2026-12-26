@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import mqtt from 'mqtt';
 import { prisma } from '../lib/prisma.js';
 
@@ -18,13 +19,13 @@ import {
   getMachinesForHeartbeatSeed,
 } from '../services/machineService.js';
 import { storeLatestTelemetry } from './telemetryService.js';
+import { recordDispenseResult } from './dispenseResultService.js';
 import {
   broadcastMachineStatus,
 } from '../routes/machineStream.js';
 
 
 let client = null;
-let connectPromise = null;
 
 // in-memory heartbeat cache
 const machineHeartbeatCache = new Map();
@@ -34,6 +35,12 @@ const machineConnectionCache = new Map();
 const HEARTBEAT_TIMEOUT_MS = Number.parseInt(process.env.HEARTBEAT_TIMEOUT_MS ?? '90000', 10);
 const HEARTBEAT_STALE_MS = Number.parseInt(process.env.HEARTBEAT_STALE_MS ?? '45000', 10);
 const HEARTBEAT_CHECK_INTERVAL_MS = Number.parseInt(process.env.HEARTBEAT_CHECK_INTERVAL_MS ?? '15000', 10);
+
+// คำสั่งที่ส่งไม่ถึง broker ภายในเวลานี้ถือว่าล้มเหลว และต้องไม่ถูกส่งภายหลัง
+const COMMAND_TIMEOUT_MS = Number.parseInt(process.env.MQTT_COMMAND_TIMEOUT_MS ?? '5000', 10);
+
+// ตู้ไม่ทำคำสั่งที่เก่ากว่านี้ กัน broker ที่ค้างแล้วส่งต่อภายหลัง (ต้องมากกว่า COMMAND_TIMEOUT_MS)
+const COMMAND_TTL_MS = Number.parseInt(process.env.MQTT_COMMAND_TTL_MS ?? '30000', 10);
 
 let heartbeatChecker = null;
 
@@ -310,6 +317,18 @@ function attachClientListeners(mqttClient) {
       });
     }
 
+    // ── ผลของรายการที่ลูกค้าจ่ายเงินแล้ว ─────────────────────────
+    let isOrderResult = false;
+    try {
+      isOrderResult = await recordDispenseResult(machineId, { ...payload, operationalState });
+    } catch (err) {
+      logMqttError(
+        'mqtt.dispense_result_failed',
+        'Failed to record the result of a paid order',
+        { machineId, command_id: payload.commandId, message: err.message },
+      );
+    }
+
     // ── Notification aggregation ──────────────────────────────
     try {
       if (operationalState === 'DOOR_OPEN_ADMIN') {
@@ -327,6 +346,9 @@ function attachClientListeners(mqttClient) {
           'Door opened for customer dispensing',
           { machineId },
         );
+
+      } else if (operationalState === 'ERROR' && isOrderResult) {
+        // แจ้งเป็นรายการที่ต้องตรวจสอบการชำระเงินแล้ว ตู้ไม่ได้เสีย
 
       } else if (operationalState === 'ERROR') {
         await handleMachineError({
@@ -362,7 +384,7 @@ function attachClientListeners(mqttClient) {
     logMqttInfo(
       'mqtt.status_received',
       'Machine status update',
-      { machineId, operationalState },
+      { machineId, operationalState, command_id: payload.commandId ?? null },
     );
   });
 
@@ -379,7 +401,7 @@ function attachClientListeners(mqttClient) {
   });
 }
 
-export function connectMqtt() {
+export async function connectMqtt() {
   const brokerUrl = getBrokerUrl();
 
   if (!brokerUrl) {
@@ -391,32 +413,77 @@ export function connectMqtt() {
     return null;
   }
 
-  if (client?.connected) {
-    return client;
+  // ใช้ client ตัวเดียวตลอด mqtt.js ต่อใหม่ให้เอง
+  if (!client) {
+    client = mqtt.connect(brokerUrl, buildConnectOptions());
+    attachClientListeners(client);
   }
 
-  if (!connectPromise) {
-    connectPromise = new Promise((resolve, reject) => {
-      const mqttClient = mqtt.connect(brokerUrl, buildConnectOptions());
+  return waitForConnection(client);
+}
 
-      attachClientListeners(mqttClient);
+function commandError(message, code, statusCode) {
+  return Object.assign(new Error(message), { code, statusCode });
+}
 
-      mqttClient.once('connect', () => {
-        client = mqttClient;
-        connectPromise = null;
-        resolve(mqttClient);
-      });
+function waitForConnection(mqttClient) {
+  if (mqttClient.connected) return mqttClient;
 
-      mqttClient.once('error', (err) => {
-        if (!client) {
-          connectPromise = null;
-          reject(err);
-        }
-      });
+  return new Promise((resolve, reject) => {
+    const onConnect = () => {
+      clearTimeout(timer);
+      resolve(mqttClient);
+    };
+    const timer = setTimeout(() => {
+      mqttClient.off('connect', onConnect);
+      reject(commandError('MQTT client is not connected', 'MQTT_NOT_CONNECTED', 503));
+    }, COMMAND_TIMEOUT_MS);
+    mqttClient.once('connect', onConnect);
+  });
+}
+
+/** ตัดการเชื่อมต่อทันที เพื่อทิ้งข้อมูลที่ยังค้างส่งอยู่ในระบบปฏิบัติการ */
+function dropConnection({ stream }) {
+  try {
+    stream.resetAndDestroy();
+  } catch {
+    stream.destroy(); // TLS และ WebSocket ส่ง RST ไม่ได้
+  }
+}
+
+/**
+ * ส่งครั้งเดียวและรอ broker ยืนยัน ถ้าหลุดหรือหมดเวลา จะถอนข้อความออกจากคิวของ mqtt.js
+ * เพราะ mqtt.js ส่งข้อความ QoS 1 ที่ค้างอยู่ซ้ำเองเมื่อต่อใหม่ ซึ่งทำให้ประตูเปิดตอนไม่มีใครอยู่
+ */
+function publishOnce(mqttClient, topic, payload) {
+  return new Promise((resolve, reject) => {
+    let messageId = null;
+    let settled = false;
+
+    const settle = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      mqttClient.off('close', onClose);
+      if (err) reject(err);
+      else resolve();
+    };
+    const abandon = () => {
+      settle(commandError('The broker did not confirm the command', 'MQTT_UNCONFIRMED', 504));
+      if (messageId !== null) mqttClient.removeOutgoingMessage(messageId);
+    };
+    const onClose = () => abandon();
+    const timer = setTimeout(() => {
+      abandon();
+      dropConnection(mqttClient);
+    }, COMMAND_TIMEOUT_MS);
+
+    mqttClient.on('close', onClose);
+    mqttClient.publish(topic, payload, { qos: 1 }, (err) => {
+      settle(err ? commandError(err.message, 'MQTT_PUBLISH_ERROR', 502) : null);
     });
-  }
-
-  return connectPromise;
+    messageId = mqttClient.getLastMessageId();
+  });
 }
 
 export function getCommandTopic(machineId) {
@@ -424,49 +491,24 @@ export function getCommandTopic(machineId) {
 }
 
 export async function publishMachineCommand(machineId, command, logMeta = {}) {
-  const brokerUrl = getBrokerUrl();
-
-  if (!brokerUrl) {
-    const err = new Error('MQTT is not configured');
-    err.code = 'MQTT_NOT_CONFIGURED';
-    throw err;
-  }
-
-  await connectMqtt();
-
-  if (!client?.connected) {
-    const err = new Error('MQTT client is not connected');
-    err.code = 'MQTT_NOT_CONNECTED';
-    throw err;
+  if (!getBrokerUrl()) {
+    throw commandError('MQTT is not configured', 'MQTT_NOT_CONFIGURED', 500);
   }
 
   const topic = getCommandTopic(machineId);
-  const payload = JSON.stringify(command);
+  const message = { commandId: randomUUID(), ...command, expiresAt: Date.now() + COMMAND_TTL_MS };
+  const payload = JSON.stringify(message);
+  const meta = { topic, machine_id: machineId, command_id: message.commandId, payload, ...logMeta };
 
-  return new Promise((resolve, reject) => {
-    client.publish(topic, payload, { qos: 1 }, (err) => {
-      if (err) {
-        logMqttError('mqtt.publish_failed', 'Failed to publish machine command', {
-          topic,
-          machine_id: machineId,
-          payload,
-          message: err.message,
-          ...logMeta,
-        });
-        reject(err);
-        return;
-      }
+  try {
+    await publishOnce(await connectMqtt(), topic, payload);
+  } catch (err) {
+    logMqttError('mqtt.publish_failed', 'Failed to publish machine command', { ...meta, message: err.message, code: err.code });
+    throw err;
+  }
 
-      logMqttInfo('mqtt.published', 'Published machine command', {
-        topic,
-        machine_id: machineId,
-        payload,
-        ...logMeta,
-      });
-
-      resolve({ topic, payload: command });
-    });
-  });
+  logMqttInfo('mqtt.published', 'Published machine command', meta);
+  return { topic, payload: message };
 }
 
 // ─── shared internal helper ───────────────────────────────────────────────────
@@ -484,11 +526,11 @@ async function _publishOpenDoor(machineId, slotNumber, extraPayload = {}, logMet
 
 // ─── Customer: เปิดหลังจ่ายเงินสำเร็จ ────────────────────────────────────────
 
-export async function publishOpenDoorByCustomer(machineId, slotNumber) {
+export async function publishOpenDoorByCustomer(machineId, slotNumber, commandId = randomUUID()) {
   return _publishOpenDoor(
     machineId,
     slotNumber,
-    { operationalState: 'DOOR_OPEN_CUSTOMER' },
+    { operationalState: 'DOOR_OPEN_CUSTOMER', commandId },
     { triggered_by: 'customer' },
   );
 }
@@ -527,12 +569,14 @@ export async function disconnectMqtt() {
     heartbeatChecker = null;
   }
 
-  await new Promise((resolve) => {
-    client.unsubscribe('vending/+/status', () => resolve());
-  });
+  if (client.connected) {
+    await new Promise((resolve) => {
+      client.unsubscribe('vending/+/status', () => resolve());
+    });
+  }
 
   await new Promise((resolve) => {
-    client.end(false, {}, () => resolve());
+    client.end(!client.connected, {}, () => resolve());
   });
 
   client = null;
