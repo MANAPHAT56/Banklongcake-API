@@ -49,7 +49,8 @@ function buildConnectOptions() {
 
     clean: true,
 
-    protocol: 'mqtts',
+    // broker จริงใช้ TLS เสมอ ตั้งเป็น mqtt ได้เฉพาะ broker ในเครื่อง
+    protocol: process.env.MQTT_PROTOCOL || 'mqtts',
 
     reconnectPeriod: Number.parseInt(
       process.env.MQTT_RECONNECT_PERIOD_MS ?? '5000',

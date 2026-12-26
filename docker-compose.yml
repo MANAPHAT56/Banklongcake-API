@@ -1,0 +1,6 @@
+# ให้ `docker compose up` ที่โฟลเดอร์หลักเปิดชุด development
+# ใช้ชื่อโปรเจกต์เดียวกับไฟล์ที่ include เพื่อให้เป็น container และฐานข้อมูลชุดเดียวกัน
+name: vending-qr-dev
+
+include:
+  - docker-compose.development.yml

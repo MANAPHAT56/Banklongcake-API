@@ -1,189 +1,152 @@
-# Development stack — hot reload, exposed ports, optional gateway on :8080
+# Development: hot reload, ข้อมูลตัวอย่าง, Stripe จำลอง และตู้จำลอง ไม่ต้องมีไฟล์ .env
 #
-# Usage:
-#   copy .env.development.example .env.development
-#   docker compose -f docker-compose.development.yml --env-file .env.development up --build
+#   docker compose -f docker-compose.development.yml up --build
+#
+# จงใจไม่อ่าน .env.development เพราะไฟล์นั้นอาจมี key ของบริการจริง
+# ทดสอบกับ Stripe โหมดทดสอบ: ตั้ง STRIPE_TEST_SECRET_KEY และ STRIPE_TEST_WEBHOOK_SECRET ก่อนสั่ง up
+# ทุก port เปิดเฉพาะเครื่องนี้ (127.0.0.1)
 
-name: vending-dev
+name: vending-qr-dev
+
+x-backend: &backend
+  image: vending-qr-dev-backend
+  restart: unless-stopped
+  environment:
+    NODE_ENV: development
+    PORT: 3000
+    DATABASE_URL: mysql://vending:vending@mysql:3306/vending_system
+    REDIS_URL: redis://redis:6379
+    MQTT_BROKER_URL: mqtt://mosquitto:1883
+    MQTT_PROTOCOL: mqtt
+    JWT_SECRET: development-only-jwt-secret
+    JWT_REFRESH_SECRET: development-only-refresh-secret
+    CORS_ORIGIN: http://localhost:5173,http://localhost:5174,http://localhost:5175
+    CUSTOMER_WEB_URL: http://localhost:5173
+    ENABLE_MOCK_PAYMENTS: "true"
+    STRIPE_SECRET_KEY: ${STRIPE_TEST_SECRET_KEY:-}
+    STRIPE_WEBHOOK_SECRET: ${STRIPE_TEST_WEBHOOK_SECRET:-}
+    LOKI_ENABLED: "false"
 
 services:
   mysql:
     image: mysql:8.4
-    container_name: vending-dev-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-vending_system}
-      MYSQL_USER: ${MYSQL_USER:-vending}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-vending}
-    ports:
-      - "${MYSQL_PORT:-3306}:3306"
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: vending_system
+      MYSQL_USER: vending
+      MYSQL_PASSWORD: vending
     volumes:
-      - mysql_dev_data:/var/lib/mysql
+      - mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root}"]
+      # ผ่าน TCP: ระหว่างสร้างฐานครั้งแรก MySQL เปิดเฉพาะ socket จึงยังไม่ถือว่าพร้อม
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uvending", "-pvending"]
       interval: 5s
       timeout: 5s
-      retries: 10
-      start_period: 20s
+      retries: 30
 
   redis:
     image: redis:7-alpine
-    container_name: vending-dev-redis
     restart: unless-stopped
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_dev_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  # mosquitto:
-  #   image: eclipse-mosquitto:2
-  #   container_name: vending-dev-mosquitto
-  #   restart: unless-stopped
-  #   ports:
-  #     - "${MQTT_PORT:-1883}:1883"
-  #   volumes:
-  #     - ./docker/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-  #     - mosquitto_dev_data:/mosquitto/data
-  
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./docker/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
   backend:
+    <<: *backend
     build:
       context: .
       dockerfile: docker/backend/Dockerfile.dev
-    container_name: vending-dev-backend
-    restart: unless-stopped
-    env_file:
-      - .env.development
-    environment:
-      DATABASE_URL: mysql://${MYSQL_USER:-vending}:${MYSQL_PASSWORD:-vending}@mysql:3306/${MYSQL_DATABASE:-vending_system}
-      REDIS_URL: redis://redis:6379
-      PORT: 3000
-      MOBILE_ORDER_BASE_URL: http://localhost:${MOBILE_KIOSK_PORT:-5176}/mobile-entry
-      # MQTT_BROKER_URL: ${MQTT_BROKER_URL:-mqtt://mosquitto:1883}
-      LOKI_ENABLED: ${LOKI_ENABLED:-false}
     ports:
-      - "${API_PORT:-3000}:3000"
-    volumes:
-      - ./backend-api:/app
-      - backend_dev_node_modules:/app/node_modules
+      - "127.0.0.1:3000:3000"
     depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      # mosquitto:
-      #   condition: service_started
-    command: ["sh", "-c", "npm ci && npx prisma generate && npx prisma migrate deploy && npm run dev"]
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mosquitto: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    develop:
+      watch:
+        - { action: sync+restart, path: ./backend-api/src, target: /app/src }
+        - { action: rebuild, path: ./backend-api/prisma }
+        - { action: rebuild, path: ./backend-api/package-lock.json }
 
-  kiosk-ui:
-    build:
-      context: .
-      dockerfile: docker/kiosk-ui/Dockerfile.dev
-    container_name: vending-dev-kiosk
-    restart: unless-stopped
-    env_file:
-      - ./sweet-moment-kiosk/.env.example
-    environment:
-      VITE_PROXY_API_TARGET: http://backend:3000
-      VITE_API_BASE_URL: http://localhost:3000
-    ports:
-      - "${KIOSK_PORT:-5173}:5173"
-    volumes:
-      - ./sweet-moment-kiosk:/app
-      - kiosk_dev_node_modules7:/app/node_modules
+  machine-simulator:
+    <<: *backend
+    pull_policy: never # ใช้ image ที่ backend build ไว้
+    command: ["node", "scripts/machine-simulator.js"]
     depends_on:
-      - backend
-  customer-ui:
+      backend: { condition: service_healthy }
+
+  device-ui:
     build:
       context: .
-      dockerfile: docker/customer-ui/Dockerfile.dev
-    container_name: vending-dev-customer
+      dockerfile: docker/device-ui/Dockerfile.dev
     restart: unless-stopped
     environment:
       VITE_PROXY_API_TARGET: http://backend:3000
-      VITE_MACHINE_ID: ${VITE_MACHINE_ID:-1}
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on: [backend]
+    develop:
+      watch:
+        - { action: sync, path: ./Banklongcake-cDevice-UI/src, target: /app/src }
+        - { action: rebuild, path: ./Banklongcake-cDevice-UI/package-lock.json }
+
+  admin:
+    build:
+      context: .
+      dockerfile: docker/admin/Dockerfile.dev
+    restart: unless-stopped
+    environment:
+      VITE_PROXY_API_TARGET: http://backend:3000
+    ports:
+      - "127.0.0.1:5174:5174"
+    depends_on: [backend]
+    develop:
+      watch:
+        - { action: sync, path: ./Banklongcake-admin/src, target: /app/src }
+        - { action: rebuild, path: ./Banklongcake-admin/package-lock.json }
+
+  website:
+    build:
+      context: .
+      dockerfile: docker/website/Dockerfile.dev
+    restart: unless-stopped
+    environment:
+      VITE_PROXY_API_TARGET: http://backend:3000
       VITE_CONTACT_FACEBOOK_URL: https://web.facebook.com/idline0934251247
-      VITE_CONTACT_PHONE: 0934251247
+      VITE_CONTACT_PHONE: "0934251247"
     ports:
-      - "${CUSTOMER_PORT:-5175}:5173"
-    volumes:
-      - ./cakebin-sweet-responsive:/app
-      - customer_dev_node_modules3:/app/node_modules
-    depends_on:
-      - backend
-  mobile-kiosk-app:
-    build:
-      context: .
-      dockerfile: docker/moblie-ui/Dockerfile.dev
-    container_name: vending-dev-mobile-kiosk
-    restart: unless-stopped
-    environment:
-      VITE_PROXY_API_TARGET: http://backend:3000
-      VITE_API_BASE_URL: http://localhost:3000
-    ports:
-      - "${MOBILE_KIOSK_PORT:-5176}:5173"
-    volumes:
-      - ./mobile-kiosk-app:/app
-      - mobile_kiosk_dev_node_modules2:/app/node_modules
-    depends_on:
-      - backend
-  admin-dashboard:
-    build:
-      context: .
-      dockerfile: docker/admin-dashboard/Dockerfile.dev
-    container_name: vending-dev-admin
-    restart: unless-stopped
-    env_file:
-      - ./admin-dashboard/.env.development
-    environment:
-      VITE_PROXY_API_TARGET: http://backend:3000
-      VITE_BASE_PATH: /
-    ports:
-      - "${ADMIN_PORT:-5174}:5174"
-    volumes:
-      - ./admin-dashboard:/app
-      - admin_dev_node_modules2:/app/node_modules
-    depends_on:
-      - backend
+      - "127.0.0.1:5175:5173"
+    depends_on: [backend]
+    develop:
+      watch:
+        - { action: sync, path: ./Banklongcake-UI/src, target: /app/src }
+        - { action: rebuild, path: ./Banklongcake-UI/bun.lock }
 
-  nginx:
-    image: nginx:1.27-alpine
-    container_name: vending-dev-nginx
-    restart: unless-stopped
-    ports:
-      - "${GATEWAY_PORT:-80}:80"
-    volumes:
-      - ./docker/nginx/development/default.conf:/etc/nginx/conf.d/default.conf:ro
-    depends_on:
-      - backend
-      - kiosk-ui
-      - admin-dashboard
   phpmyadmin:
     image: phpmyadmin:5
-    container_name: vending-dev-phpmyadmin
     restart: unless-stopped
     environment:
       PMA_HOST: mysql
-      PMA_PORT: 3306
-      PMA_USER: ${MYSQL_USER:-vending}
-      PMA_PASSWORD: ${MYSQL_PASSWORD:-vending}
-      UPLOAD_LIMIT: 64M
+      PMA_USER: vending
+      PMA_PASSWORD: vending
     ports:
-      - "${PMA_PORT:-8081}:80"
+      - "127.0.0.1:8082:80"
     depends_on:
-      mysql:
-        condition: service_healthy
+      mysql: { condition: service_healthy }
+
 volumes:
-  mysql_dev_data:
-  redis_dev_data:
-  mosquitto_dev_data:
-  backend_dev_node_modules:
-  kiosk_dev_node_modules7:
-  admin_dev_node_modules2:
-  customer_dev_node_modules3:
-  mobile_kiosk_dev_node_modules2:
+  mysql_data:

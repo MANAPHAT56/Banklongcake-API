@@ -1,109 +1,67 @@
-# Docker — Smart Vending System
+# Docker
 
-แยก **Development** กับ **Production** ชัดเจน
+| โฟลเดอร์ | แอป | Port (development) |
+|---|---|---|
+| `backend/` | `backend-api` | 3000 |
+| `device-ui/` | `Banklongcake-cDevice-UI` หน้าที่ลูกค้าเปิดจาก QR | 5173 |
+| `admin/` | `Banklongcake-admin` | 5174 |
+| `website/` | `Banklongcake-UI` | 5175 |
 
-| | Development | Production |
-|---|-------------|------------|
-| Compose file | `docker-compose.development.yml` | `docker-compose.production.yml` |
-| Nginx config | `docker/nginx/development/default.conf` | `docker/nginx/production/default.conf` |
-| Backend | `docker/backend/Dockerfile.dev` + volume mount | `docker/backend/Dockerfile` multi-stage |
-| Frontends | Vite dev server + HMR | Static build + nginx per app |
-| Env file | `.env.development` | `.env.production` |
+แต่ละโฟลเดอร์มี `Dockerfile` (production) และ `Dockerfile.dev` (development)
 
-## Development (ซอฟต์แวร์เท่านั้น — ยังไม่มี ESP32 ก็รันได้)
+## Development
 
-```powershell
-cd c:\Github\vending-system
-copy .env.development.example .env.development
-# แก้ STRIPE_* ถ้าจะทด PromptPay
-
-docker compose -f docker-compose.development.yml --env-file .env.development up --build
-```
-
-### URL
-
-| บริการ | URL |
-|--------|-----|
-| **Gateway (แนะนำ)** | http://localhost:8080 |
-| Kiosk (ตรง) | http://localhost:5173 |
-| Admin (ตรง) | http://localhost:5174/admin/ |
-| API | http://localhost:3000/api/health |
-| MySQL | localhost:3306 |
-| MQTT | localhost:1883 |
-
-### Seed ข้อมูลครั้งแรก
+ไม่ต้องมีไฟล์ `.env` รันจากโฟลเดอร์หลักของโปรเจกต์:
 
 ```powershell
-docker compose -f docker-compose.development.yml --env-file .env.development exec backend npm run db:seed
+docker compose up --build -d
 ```
 
-### Stripe webhook บนเครื่อง host
+ให้โค้ดที่แก้มีผลทันที (เปิดค้างไว้):
 
 ```powershell
-stripe listen --forward-to localhost:3000/api/webhook
+docker compose watch
 ```
 
-หรือผ่าน gateway: `localhost:8080/api/webhook` (ต้อง map port 3000 อยู่แล้ว)
+หยุดโดยเก็บข้อมูลไว้:
 
----
+```powershell
+docker compose down
+```
+
+- **ฐานข้อมูล:** phpMyAdmin อยู่ที่ http://localhost:8082
+- **บัญชี:** แอดมินและผู้ใช้ธรรมดาอยู่ใน `ACCOUNTS` ของ `backend-api/prisma/seed-dev.js` seed รันทุกครั้งที่ backend เริ่ม และเพิ่มเฉพาะสิ่งที่ยังไม่มี
+- **ตู้จำลอง:** `machine-simulator` ทำให้ตู้ที่เปิดให้บริการออนไลน์ และตอบคำสั่งเปิดช่อง
+- **ชำระเงิน:** ใช้ Stripe จำลอง กด "จำลองการชำระเงิน" ในหน้าลูกค้า รายการที่รอจ่ายจะหายจาก Stripe จำลองเมื่อ backend เริ่มใหม่
+
+ทุก port เปิดเฉพาะเครื่องนี้ และจงใจไม่อ่าน `.env.development` เพราะอาจมี key ของบริการจริง ถ้าจะใช้ Stripe โหมดทดสอบ ให้ตั้ง `STRIPE_TEST_SECRET_KEY` และ `STRIPE_TEST_WEBHOOK_SECRET` ก่อนสั่ง `up` backend จะไม่ยอมเริ่มถ้าได้ key แบบ live
 
 ## Production
 
-```powershell
-copy .env.production.example .env.production
-# ตั้งรหัส MySQL + Stripe ให้ครบ
+`docker-compose.production.yml` รันทั้งระบบหลัง nginx ที่ port 80 และ 443 (ไม่รวม MQTT broker ซึ่งอยู่บน cloud)
 
+| โดเมน | แอป |
+|---|---|
+| `api.banklongcake.co` | backend และ Stripe webhook |
+| `vending.banklongcake.co` | `device-ui` หน้าที่ลูกค้าเปิดจาก QR |
+| `admin.banklongcake.co` | `admin` |
+| `banklongcake.co` | `website` |
+
+```powershell
 docker compose -f docker-compose.production.yml --env-file .env.production up --build -d
 ```
 
-### URL
+แต่ละหน้าเว็บเรียก `/api` ผ่านโดเมนของตัวเอง จึงไม่ต้องตั้ง `VITE_API_BASE_URL` ค่าที่ `.env.production` ต้องมี:
 
-| บริการ | URL |
-|--------|-----|
-| Kiosk | http://localhost/ |
-| Admin | http://localhost/admin/ |
-| API | http://localhost/api/health |
+- `MYSQL_ROOT_PASSWORD`, `MYSQL_USER`, `MYSQL_PASSWORD`, `REDIS_URL=redis://redis:6379`
+- `JWT_SECRET`, `JWT_REFRESH_SECRET`
+- `CUSTOMER_WEB_URL=https://vending.banklongcake.co`
+- `CORS_ORIGIN` ใส่ที่อยู่ `https://` ของหน้าเว็บทั้งสาม คั่นด้วยจุลภาค ไม่มีช่องว่าง
+- `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` และค่า `MQTT_*` ของ broker
+- ถ้าใช้: `GOOGLE_CLIENT_ID`, `AWS_*`, `RESEND_API_KEY`, `VITE_CONTACT_FACEBOOK_URL`, `VITE_CONTACT_PHONE`
 
-TLS: ใส่ reverse proxy ด้านหน้า (Cloudflare, ALB) หรือ mount certificate ใน nginx แยก — ไฟล์ `production/default.conf` เป็น HTTP :80
+ก่อนใช้งานจริง:
 
----
-
-## โครงสร้างไฟล์
-
-```
-docker/
-├── backend/
-│   ├── Dockerfile          # production
-│   ├── Dockerfile.dev
-│   └── entrypoint.sh       # migrate + start
-├── kiosk-ui/
-│   ├── Dockerfile
-│   └── Dockerfile.dev
-├── admin-dashboard/
-│   ├── Dockerfile
-│   └── Dockerfile.dev
-├── nginx/
-│   ├── development/default.conf
-│   ├── production/default.conf
-│   └── snippets/           # SPA fallback ใน container frontend
-└── mosquitto/mosquitto.conf
-```
-
-## Mobile app
-
-`mobile-app` ไม่ใส่ใน compose — รันบน Expo ชี้ `EXPO_PUBLIC_API_BASE_URL` ไปที่ `http://<host>:3000` หรือ `http://<host>:8080/api` ไม่ได้ (ต้องเป็น origin API) ใช้ `http://<host>:3000` หรือผ่าน nginx แล้วตั้ง base เป็น gateway โดยไม่มี prefix `/api` บน host — ใช้ port **3000** หรือ proxy แยก
-
----
-
-## คำสั่งที่ใช้บ่อย
-
-```powershell
-# หยุด
-docker compose -f docker-compose.development.yml --env-file .env.development down
-
-# ดู log backend
-docker compose -f docker-compose.development.yml logs -f backend
-
-# Rebuild เฉพาะ backend
-docker compose -f docker-compose.development.yml --env-file .env.development up -d --build backend
-```
+1. push เข้า `main` จะ deploy เฉพาะ backend และรัน migration อัตโนมัติ (`.github/workflows/deploy.yml`) หน้าเว็บและ nginx ต้องสั่ง `up` เอง
+2. `prisma migrate deploy` ใช้กับฐานเดิมได้ แต่ล้มเหลวบนฐานว่าง เพราะไม่มี migration ที่สร้างตาราง `admin_logs`
+3. `docker/nginx/certs/origin.key` เคยถูก commit ลง git ให้ออกใบรับรองใหม่และยกเลิกใบเดิม
