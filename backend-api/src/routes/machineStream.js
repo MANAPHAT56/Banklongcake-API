@@ -6,6 +6,9 @@ import { authenticateToken, requireAdmin } from '../middleware/authMiddleware.js
 
 const router = express.Router();
 
+/** ส่งเป็น event ที่มีชื่อ เพื่อให้หน้าเว็บเห็นและรู้ว่าสายยังไม่ตาย (comment ของ SSE หน้าเว็บมองไม่เห็น) */
+const PING = 'event: ping\ndata: {}\n\n';
+
 /** Cache internal id → public uuid for SSE payloads (physical layer still uses numeric id). */
 const uuidByInternalId = new Map();
 
@@ -87,11 +90,12 @@ router.get('/admin/stream', authenticateToken, requireAdmin, (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
+  res.write(PING); // proxy บางตัวไม่ส่ง header ต่อจนกว่าจะมีข้อมูล
 
   adminClients.add(res);
   console.log(`[SSE] Admin connected, total: ${adminClients.size}`);
 
-  const heartbeat = setInterval(() => res.write(': ping\n\n'), 30_000);
+  const heartbeat = setInterval(() => res.write(PING), 30_000);
 
   req.on('close', () => {
     clearInterval(heartbeat);
@@ -110,6 +114,7 @@ router.get('/admin/machines/:machineId/stream', authenticateToken,requireAdmin,a
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
+    res.write(PING); // proxy บางตัวไม่ส่ง header ต่อจนกว่าจะมีข้อมูล
 
     if (!sseClients.has(clientKey)) {
       sseClients.set(clientKey, new Set());
@@ -117,7 +122,7 @@ router.get('/admin/machines/:machineId/stream', authenticateToken,requireAdmin,a
     sseClients.get(clientKey).add(res);
     console.log(`[SSE] Machine ${clientKey} connected, total: ${sseClients.get(clientKey).size}`);
 
-    const heartbeat = setInterval(() => res.write(': ping\n\n'), 30_000);
+    const heartbeat = setInterval(() => res.write(PING), 30_000);
 
     req.on('close', () => {
       clearInterval(heartbeat);
