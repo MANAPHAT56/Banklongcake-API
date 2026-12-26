@@ -29,6 +29,17 @@ test('login, verify and logout', async () => {
   assert.equal((await request('GET', '/api/auth/verify')).status, 401);
 });
 
+test('public registration always creates a USER, whatever role is sent', async () => {
+  for (const [index, role] of ['ADMIN', 'admin', ['ADMIN'], undefined].entries()) {
+    const email = `new-${index}@example.test`;
+    const res = await request('POST', '/api/auth/register', { body: { email, password: 'test-password', role } });
+    assert.equal(res.status, 201);
+    assert.equal(res.body.user.role, 'USER');
+    assert.equal((await prisma.user.findUnique({ where: { email } })).role, 'USER');
+    assert.equal((await request('GET', '/api/admin/dashboard', { cookie: res.cookies.join('; ') })).status, 403);
+  }
+});
+
 test('dashboard numbers come from the database', async () => {
   await prisma.slot.updateMany({ where: { machineId: fx.machineB.id, slotNumber: 1 }, data: { stockQuantity: 0 } });
   await prisma.slot.updateMany({ where: { machineId: fx.machineB.id, slotNumber: 7 }, data: { productId: null } });

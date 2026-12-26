@@ -113,7 +113,7 @@ export const googleLogin = async (req, res) => {
 
 export const register = async (req, res) => {
   try {
-    const { email, password, role = 'user' } = req.body;
+    const { email, password } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
@@ -136,7 +136,7 @@ export const register = async (req, res) => {
       data: {
         email: email.toLowerCase().trim(),
         password: hashedPassword,
-        role: role.toUpperCase() === 'ADMIN' ? 'ADMIN' : 'USER',
+        role: 'USER', // endpoint สาธารณะ: ห้ามรับ role จากผู้เรียก
       },
     });
 
