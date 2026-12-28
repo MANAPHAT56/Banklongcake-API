@@ -38,30 +38,10 @@ docker compose down
 
 ## Production
 
-`docker-compose.production.yml` รันทั้งระบบหลัง nginx ที่ port 80 และ 443 (ไม่รวม MQTT broker ซึ่งอยู่บน cloud)
+- **Backend:** `docker-compose.production.yml` รัน backend, MySQL, Redis และ nginx ของ `api.banklongcake.co` ติดตั้งและดูแลตาม [deploy/README.md](../deploy/README.md)
+- **หน้าเว็บ:** Cloudflare Pages build จาก `main` ของแต่ละ repo `Dockerfile` ของ `device-ui`, `admin` และ `website` ไม่ได้ใช้ในชุดนี้ เก็บไว้เผื่อย้ายกลับมารันเอง
+- **MQTT:** broker อยู่บน cloud
 
-| โดเมน | แอป |
-|---|---|
-| `api.banklongcake.co` | backend และ Stripe webhook |
-| `vending.banklongcake.co` | `device-ui` หน้าที่ลูกค้าเปิดจาก QR |
-| `admin.banklongcake.co` | `admin` |
-| `banklongcake.co` | `website` |
+push เข้า `main` ของ repo หลักจะ deploy backend และรัน migration อัตโนมัติ (`.github/workflows/deploy.yml`)
 
-```powershell
-docker compose -f docker-compose.production.yml --env-file .env.production up --build -d
-```
-
-แต่ละหน้าเว็บเรียก `/api` ผ่านโดเมนของตัวเอง จึงไม่ต้องตั้ง `VITE_API_BASE_URL` ค่าที่ `.env.production` ต้องมี:
-
-- `MYSQL_ROOT_PASSWORD`, `MYSQL_USER`, `MYSQL_PASSWORD`, `REDIS_URL=redis://redis:6379`
-- `JWT_SECRET`, `JWT_REFRESH_SECRET`
-- `CUSTOMER_WEB_URL=https://vending.banklongcake.co`
-- `CORS_ORIGIN` ใส่ที่อยู่ `https://` ของหน้าเว็บทั้งสาม คั่นด้วยจุลภาค ไม่มีช่องว่าง
-- `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` และค่า `MQTT_*` ของ broker
-- ถ้าใช้: `GOOGLE_CLIENT_ID`, `AWS_*`, `RESEND_API_KEY`, `VITE_CONTACT_FACEBOOK_URL`, `VITE_CONTACT_PHONE`
-
-ก่อนใช้งานจริง:
-
-1. push เข้า `main` จะ deploy เฉพาะ backend และรัน migration อัตโนมัติ (`.github/workflows/deploy.yml`) หน้าเว็บและ nginx ต้องสั่ง `up` เอง
-2. `prisma migrate deploy` ใช้ได้ทั้งฐานเดิมและฐานว่าง สำรองฐานข้อมูลจริงก่อน deploy ทุกครั้ง
-3. `docker/nginx/certs/origin.key` เคยถูก commit ลง git ให้ออกใบรับรองใหม่และยกเลิกใบเดิม
+`docker/nginx/certs/origin.key` เคยถูก commit ลง git ห้ามใช้ ให้ออกใบรับรองใหม่และยกเลิกใบเดิม
