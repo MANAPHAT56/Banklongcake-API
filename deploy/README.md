@@ -31,7 +31,8 @@ repo นี้เป็น public **ห้ามใส่ค่าลับใ�
 
 | ชื่อ | ใช้ทำอะไร |
 |---|---|
-| `AWS_REGION`, `AWS_S3_BUCKET`, `AWS_S3_ENDPOINT`, `AWS_S3_PUBLIC_URL_BASE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | อัปโหลดรูปสินค้า (S3 หรือ R2) |
+| `AWS_S3_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | อัปโหลดรูปสินค้าไป Cloudflare R2 bucket `cakebin` ใช้ API token แบบ Object Read & Write เฉพาะ bucket นี้ endpoint คือ `https://<account id>.r2.cloudflarestorage.com` |
+| `AWS_REGION`, `AWS_S3_BUCKET`, `AWS_S3_PUBLIC_URL_BASE` | ใส่เฉพาะเมื่อไม่ใช้ค่าเริ่มต้น `auto`, `cakebin`, `https://images.banklongcake.co` |
 | `RESEND_API_KEY`, `EMAIL_FROM`, `PAYOUT_NOTIFICATION_EMAILS` | อีเมลแจ้งเงินโอน |
 | `GOOGLE_SERVICE_ACCOUNT_CREDENTIALS` | บันทึกเงินโอนลง Google Sheets วาง JSON ทั้งก้อน |
 

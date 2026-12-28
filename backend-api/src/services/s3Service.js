@@ -16,6 +16,8 @@ function getS3Client() {
       region,
       endpoint: process.env.AWS_S3_ENDPOINT,
       forcePathStyle: process.env.AWS_S3_FORCE_PATH_STYLE === 'true',
+      // ลิงก์อัปโหลดสร้างก่อนมีไฟล์ ถ้าให้ SDK ใส่ checksum จะเป็นค่าของไฟล์ว่าง
+      requestChecksumCalculation: 'WHEN_REQUIRED',
       credentials: process.env.AWS_ACCESS_KEY_ID
         ? {
             accessKeyId: process.env.AWS_ACCESS_KEY_ID,
