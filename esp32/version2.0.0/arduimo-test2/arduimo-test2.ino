@@ -9,7 +9,10 @@
 
 // --- Library สำหรับ OTA ---
 #include <ArduinoOTA.h>
-#include <HTTPUpdate.h>
+#include <HTTPClient.h>
+#include <Update.h>
+#include <esp_ota_ops.h>
+#include <psa/crypto.h>
 
 // --- Credentials แยกออกไปอีกไฟล์ ห้าม commit secrets.h เข้า git ---
 #include "secrets.h"
@@ -17,8 +20,10 @@
 // ---------------------------------------------------------------------------
 // Configuration & Metadata
 // ---------------------------------------------------------------------------
-const char* MACHINE_ID = "1";
-const char* FIRMWARE_VERSION = "2.0.0"; // ลูกค้าสั่งซื้อผ่าน QR ตู้ทำหน้าที่ปลดล็อกตามคำสั่ง backend ไม่มีเซนเซอร์ประตูแล้ว
+#define MACHINE_ID "1"
+#define FIRMWARE_VERSION "2.1.0" // เพิ่มเลขทุกครั้งที่ปล่อยเฟิร์มแวร์ใหม่ หน้าแอดมินใช้แยกรุ่น
+// หน้าแอดมินและ backend อ่านข้อความนี้จากไฟล์ .bin เพื่อรู้ว่าเป็นของตู้ใด รุ่นใด ห้ามเปลี่ยนรูปแบบ
+const char FIRMWARE_INFO[] = "VENDING-FW|" MACHINE_ID "|" FIRMWARE_VERSION "|";
 const char* CARRIER = "WiFi";
 const char* SIGNAL_TYPE = "WiFi";
 
@@ -58,6 +63,7 @@ bool configValid = false;
 bool networkServicesStarted = false;
 unsigned long lastWifiAttempt = 0;
 unsigned long lastMqttAttempt = 0;
+bool lanUpdateEnabled = false;
 unsigned long mqttRetryDelay = 0; // 0 = ต่อได้ทันที
 
 // ---------------------------------------------------------------------------
@@ -412,36 +418,301 @@ void publishLockEvents() {
   }
 }
 
+void publishHeartbeat() {
+  ResourceMetrics metrics;
+  readResourceMetrics(metrics);
+  logResourceMetrics(metrics);
+
+  JsonDocument doc;
+  doc["machine_id"] = MACHINE_ID;
+  doc["type"] = "HEARTBEAT";
+  doc["operationalState"] = getOverallState();
+  doc["ts"] = getEpochMilli();
+  addTelemetry(doc);
+  if (PUBLISH_RESOURCE_METRICS) addResourceMetrics(doc, metrics);
+
+  publishDocument(doc, "Heartbeat");
+}
+
+void publishHeartbeatIfDue() {
+  if (millis() - lastHeartbeat <= heartbeatInterval) return;
+  lastHeartbeat = millis();
+  publishHeartbeat();
+}
+
 // ---------------------------------------------------------------------------
-// Remote OTA Function
+// Remote OTA: ดาวน์โหลดผ่าน HTTPS ตรวจลายเซ็น แล้วทดลองใช้ก่อนยืนยัน
 // ---------------------------------------------------------------------------
-void performRemoteOTA(const char* fwUrl) {
-  if (strcmp(getOverallState(), "IDLE") != 0) {
-    publishStatus("ERROR", 0, 0, "OTA rejected: lock is active");
+const size_t SIGNATURE_SIZE = 64;  // ECDSA P-256 แบบ r||s
+const size_t PUBLIC_KEY_SIZE = 65; // จุดบน P-256 แบบไม่บีบอัด
+const size_t SHA256_SIZE = 32;
+const unsigned long DOWNLOAD_STALL_TIMEOUT = 15000;
+// เฟิร์มแวร์ใหม่ต้องต่อ MQTT ได้ภายในเวลานี้ ไม่อย่างนั้นกลับไปใช้ตัวเดิม
+const unsigned long FIRMWARE_TRIAL_TIMEOUT = 300000;
+
+// ใบรับรอง CA ที่มากับ Arduino core
+extern const uint8_t caBundleStart[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t caBundleEnd[] asm("_binary_x509_crt_bundle_end");
+
+struct FirmwareRequest {
+  bool pending;
+  String url;
+  String token;
+  String version;
+  char commandId[COMMAND_ID_SIZE];
+  size_t size;
+  uint8_t signature[SIGNATURE_SIZE];
+};
+FirmwareRequest firmwareRequest = {};
+
+// ผลที่รอแจ้ง backend เก็บไว้จนกว่าจะส่งสำเร็จ
+struct FirmwareReport {
+  bool pending;
+  const char* status;
+  const char* error;
+  char commandId[COMMAND_ID_SIZE];
+};
+FirmwareReport firmwareReport = {};
+bool firmwareOnTrial = false;
+
+// Arduino core ยืนยันเฟิร์มแวร์ใหม่เองตั้งแต่บูต ต้องปิดไว้เพื่อให้ยืนยันหลังต่อ MQTT ได้แล้ว
+extern "C" bool verifyRollbackLater() {
+  return true;
+}
+
+bool parseHex(const char* text, uint8_t* out, size_t size) {
+  if (strlen(text) != size * 2) return false;
+  for (size_t i = 0; i < size * 2; i++) {
+    const char c = text[i];
+    uint8_t value;
+    if (c >= '0' && c <= '9') value = c - '0';
+    else if (c >= 'a' && c <= 'f') value = c - 'a' + 10;
+    else return false;
+    out[i / 2] = i % 2 == 0 ? value << 4 : out[i / 2] | value;
+  }
+  return true;
+}
+
+bool publishFirmwareStatus(const char* commandId, const char* status, const char* error = nullptr) {
+  JsonDocument doc;
+  doc["machine_id"] = MACHINE_ID;
+  doc["type"] = "FIRMWARE_UPDATE";
+  doc["commandId"] = commandId;
+  doc["updateStatus"] = status;
+  if (error != nullptr) doc["errorMessage"] = error;
+  doc["ts"] = getEpochMilli();
+  addTelemetry(doc);
+  return publishDocument(doc, "Firmware update");
+}
+
+void reportFirmwareFailure(const char* commandId, const char* error) {
+  Serial.printf("[OTA] Failed: %s\n", error);
+  firmwareReport = {true, "FAILED", error, ""};
+  strlcpy(firmwareReport.commandId, commandId, COMMAND_ID_SIZE);
+}
+
+void savePendingFirmware(const char* commandId, const char* partition) {
+  Preferences preferences;
+  if (!preferences.begin("vending", false)) return;
+  preferences.putString("otaCommand", commandId);
+  preferences.putString("otaPartition", partition);
+  preferences.end();
+}
+
+void publishFirmwareReport() {
+  if (!firmwareReport.pending) return;
+  if (!publishFirmwareStatus(firmwareReport.commandId, firmwareReport.status, firmwareReport.error)) return;
+  firmwareReport.pending = false;
+  savePendingFirmware("", "");
+}
+
+// เรียกตอนบูต: ดูว่ากำลังรันเฟิร์มแวร์ที่เพิ่งติดตั้ง หรือถูกย้อนกลับมาตัวเดิม
+void readFirmwareState() {
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  esp_ota_img_states_t state;
+  firmwareOnTrial = esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
+
+  Preferences preferences;
+  if (!preferences.begin("vending", true)) return;
+  const String commandId = preferences.getString("otaCommand", "");
+  const String partition = preferences.getString("otaPartition", "");
+  preferences.end();
+  if (commandId.length() == 0) return;
+
+  if (strcmp(partition.c_str(), running->label) == 0) {
+    firmwareReport = {true, "SUCCEEDED", nullptr, ""};
+    strlcpy(firmwareReport.commandId, commandId.c_str(), COMMAND_ID_SIZE);
+  } else {
+    reportFirmwareFailure(commandId.c_str(), "New firmware did not work, previous version restored");
+  }
+}
+
+// เรียกเมื่อต่อ MQTT สำเร็จ
+void confirmFirmware() {
+  if (!firmwareOnTrial || !lockControllerReady) return;
+  esp_ota_mark_app_valid_cancel_rollback();
+  firmwareOnTrial = false;
+  Serial.println("[OTA] New firmware confirmed");
+}
+
+void rollBackFailedFirmware() {
+  if (!firmwareOnTrial || millis() < FIRMWARE_TRIAL_TIMEOUT) return;
+  Serial.println("[OTA] New firmware did not connect in time, rolling back");
+  esp_ota_mark_app_invalid_rollback_and_reboot();
+  firmwareOnTrial = false; // มาถึงตรงนี้เมื่อไม่มีตัวเดิมให้กลับ
+}
+
+bool areLocksIdle() {
+  bool idle = true;
+  xSemaphoreTake(lockersMutex, portMAX_DELAY);
+  for (int i = 0; i < NUM_SLOTS; i++) idle = idle && lockers[i].state == IDLE;
+  xSemaphoreGive(lockersMutex);
+  return idle;
+}
+
+// งานประจำที่ต้องทำต่อระหว่างอัปเดต เพื่อให้ตู้ยังออนไลน์และยังเปิดช่องที่ลูกค้าจ่ายแล้วได้
+void serviceMqttDuringUpdate() {
+  lastLoopAlive = millis();
+  client.loop();
+  publishLockEvents();
+  publishHeartbeatIfDue();
+}
+
+// ลายเซ็นครอบคลุมรหัสตู้และรุ่นด้วย ไฟล์ของตู้อื่นจึงติดตั้งไม่ได้แม้เซ็นด้วยกุญแจเดียวกัน
+bool verifyFirmwareSignature(const uint8_t* fileHash) {
+  uint8_t publicKey[PUBLIC_KEY_SIZE];
+  if (!parseHex(OTA_PUBLIC_KEY, publicKey, PUBLIC_KEY_SIZE)) return false;
+
+  char hashText[SHA256_SIZE * 2 + 1];
+  for (size_t i = 0; i < SHA256_SIZE; i++) snprintf(hashText + i * 2, 3, "%02x", fileHash[i]);
+  const String message = String("vending-firmware-v1\n" MACHINE_ID "\n") + firmwareRequest.version + "\n" + hashText;
+
+  uint8_t messageHash[SHA256_SIZE];
+  size_t length = 0;
+  if (psa_hash_compute(PSA_ALG_SHA_256, (const uint8_t*)message.c_str(), message.length(),
+                       messageHash, sizeof(messageHash), &length) != PSA_SUCCESS) return false;
+
+  psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
+  psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_VERIFY_HASH);
+  psa_set_key_algorithm(&attributes, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
+  psa_key_id_t key = 0;
+  if (psa_import_key(&attributes, publicKey, sizeof(publicKey), &key) != PSA_SUCCESS) return false;
+
+  const psa_status_t result = psa_verify_hash(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), messageHash, sizeof(messageHash),
+                                              firmwareRequest.signature, SIGNATURE_SIZE);
+  psa_destroy_key(key);
+  return result == PSA_SUCCESS;
+}
+
+// เขียนลง partition ที่ไม่ได้ใช้อยู่ ยังไม่เปลี่ยนตัวที่จะบูต คืน nullptr เมื่อสำเร็จ
+const char* downloadFirmware(HTTPClient& http, uint8_t* fileHash) {
+  static uint8_t buffer[1024];
+  psa_hash_operation_t hash = PSA_HASH_OPERATION_INIT;
+  if (psa_hash_setup(&hash, PSA_ALG_SHA_256) != PSA_SUCCESS) return "SHA-256 is not available";
+
+  auto* stream = http.getStreamPtr();
+  size_t received = 0;
+  unsigned long lastData = millis();
+  const char* error = nullptr;
+
+  while (received < firmwareRequest.size) {
+    serviceMqttDuringUpdate();
+
+    const int available = stream->available();
+    if (available <= 0) {
+      if (!stream->connected() || millis() - lastData > DOWNLOAD_STALL_TIMEOUT) {
+        error = "Download was interrupted";
+        break;
+      }
+      delay(5);
+      continue;
+    }
+
+    size_t wanted = min((size_t)available, sizeof(buffer));
+    wanted = min(wanted, firmwareRequest.size - received);
+    const int count = stream->read(buffer, wanted);
+    if (count <= 0) continue;
+    lastData = millis();
+
+    if (psa_hash_update(&hash, buffer, count) != PSA_SUCCESS || Update.write(buffer, count) != (size_t)count) {
+      error = "Could not write the firmware to flash";
+      break;
+    }
+    received += count;
+  }
+
+  size_t length = 0;
+  if (error == nullptr && psa_hash_finish(&hash, fileHash, SHA256_SIZE, &length) != PSA_SUCCESS) error = "SHA-256 failed";
+  psa_hash_abort(&hash);
+  return error;
+}
+
+const char* installFirmware() {
+  if (psa_crypto_init() != PSA_SUCCESS) return "Crypto is not available";
+
+  WiFiClientSecure updateClient;
+  updateClient.setCACertBundle(caBundleStart, caBundleEnd - caBundleStart);
+  updateClient.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
+
+  HTTPClient http;
+  http.useHTTP10(true); // ไม่รับแบบ chunked
+  http.setTimeout(DOWNLOAD_STALL_TIMEOUT);
+  if (!http.begin(updateClient, firmwareRequest.url)) return "Invalid firmware url";
+  http.addHeader("Authorization", "Bearer " + firmwareRequest.token);
+
+  const int status = http.GET();
+  const char* error = nullptr;
+  if (status < 0) error = "Could not connect to the server securely";
+  else if (status != 200) error = "Server refused the firmware download";
+  else if (http.getSize() != (int)firmwareRequest.size) error = "Firmware size does not match";
+  else if (!Update.begin(firmwareRequest.size)) error = "Not enough space for the firmware";
+  if (error != nullptr) {
+    Serial.printf("[OTA] HTTP status %d\n", status);
+    http.end();
+    return error;
+  }
+
+  uint8_t fileHash[SHA256_SIZE];
+  error = downloadFirmware(http, fileHash);
+  http.end();
+  if (error == nullptr && !verifyFirmwareSignature(fileHash)) error = "Firmware signature is not valid";
+  if (error != nullptr) {
+    Update.abort();
+    return error;
+  }
+
+  savePendingFirmware(firmwareRequest.commandId, esp_ota_get_next_update_partition(nullptr)->label);
+  if (!Update.end()) {
+    savePendingFirmware("", "");
+    return "Firmware file is not valid";
+  }
+  return nullptr;
+}
+
+void runFirmwareUpdate() {
+  if (!firmwareRequest.pending) return;
+
+  Serial.printf("[OTA] Updating to %s\n", firmwareRequest.version.c_str());
+  publishFirmwareStatus(firmwareRequest.commandId, "DOWNLOADING");
+  const char* error = installFirmware();
+  if (error != nullptr) {
+    reportFirmwareFailure(firmwareRequest.commandId, error);
+    firmwareRequest = {};
     return;
   }
 
-  Serial.println("[OTA] Starting Remote OTA");
-  publishStatus("UPDATING", 0, 0, "Starting remote OTA download...");
-
-  WiFiClientSecure updateClient;
-  updateClient.setInsecure();
-  httpUpdate.onProgress([](int, int) { lastLoopAlive = millis(); });
-
-  t_httpUpdate_return ret = httpUpdate.update(updateClient, fwUrl);
-
-  switch (ret) {
-    case HTTP_UPDATE_FAILED:
-      Serial.printf("[OTA] Update failed, Error (%d): %s\n", httpUpdate.getLastError(), httpUpdate.getLastErrorString().c_str());
-      publishStatus("ERROR", 0, 0, httpUpdate.getLastErrorString().c_str());
-      break;
-    case HTTP_UPDATE_NO_UPDATES:
-      Serial.println("[OTA] No updates");
-      break;
-    case HTTP_UPDATE_OK:
-      Serial.println("[OTA] Update OK! Rebooting...");
-      break;
+  // ช่องที่กำลังเปิดหรือรอคิวต้องเสร็จก่อนรีสตาร์ท
+  while (!areLocksIdle()) {
+    serviceMqttDuringUpdate();
+    delay(10);
   }
+  publishLockEvents();
+  publishFirmwareStatus(firmwareRequest.commandId, "RESTARTING");
+  Serial.println("[OTA] Installed, restarting");
+  client.disconnect();
+  delay(500);
+  ESP.restart();
 }
 
 // ---------------------------------------------------------------------------
@@ -567,6 +838,37 @@ void handleOpenDoorsCommand(JsonDocument& doc) {
   for (JsonVariant value : slots) queueSlot(value.as<int>(), isAdmin, doc["adminId"] | 0, doc["commandId"] | "");
 }
 
+// แค่จดคำขอไว้ loop() เป็นคนทำ เพราะระหว่างดาวน์โหลดต้องเรียก client.loop() ซึ่งเรียกจากใน callback ไม่ได้
+void handleUpdateFirmwareCommand(JsonDocument& doc) {
+  const char* commandId = doc["commandId"] | "";
+  if (commandId[0] == '\0') {
+    rejectCommand("Firmware update needs a commandId");
+    return;
+  }
+  if (firmwareRequest.pending) {
+    publishFirmwareStatus(commandId, "FAILED", "Another firmware update is running");
+    return;
+  }
+  if (strlen(OTA_PUBLIC_KEY) == 0) {
+    publishFirmwareStatus(commandId, "FAILED", "OTA_PUBLIC_KEY is not set on this machine");
+    return;
+  }
+
+  FirmwareRequest request = {};
+  request.url = doc["url"] | "";
+  request.token = doc["token"] | "";
+  request.version = doc["version"] | "";
+  request.size = doc["size"] | 0;
+  strlcpy(request.commandId, commandId, COMMAND_ID_SIZE);
+  if (strncmp(request.url.c_str(), "https://", 8) != 0 || request.token.length() == 0 || request.version.length() == 0
+      || request.size == 0 || !parseHex(doc["signature"] | "", request.signature, SIGNATURE_SIZE)) {
+    publishFirmwareStatus(commandId, "FAILED", "Invalid firmware command");
+    return;
+  }
+  request.pending = true;
+  firmwareRequest = request;
+}
+
 void callback(char* topic, byte* payload, unsigned int length) {
   if (strcmp(topic, cmd_topic.c_str()) != 0) return;
 
@@ -592,9 +894,7 @@ void callback(char* topic, byte* payload, unsigned int length) {
     handleOpenDoorsCommand(doc);
   }
   else if (strcmp(action, "update_firmware") == 0) {
-    String url = doc["url"] | "";
-    if (url != "") performRemoteOTA(url.c_str());
-    else rejectCommand("Missing firmware url", doc["commandId"] | "");
+    handleUpdateFirmwareCommand(doc);
   }
   else {
     rejectCommand("Unsupported action", doc["commandId"] | "");
@@ -650,11 +950,18 @@ void publishInterruptedSlots() {
   if (publishStatus("ERROR", 0, 0, message.c_str())) interruptedSlots = 0;
 }
 
+const size_t MIN_OTA_PASSWORD_LENGTH = 8;
+
 // เริ่มครั้งเดียวหลังต่อ WiFi ได้ครั้งแรก
 void startNetworkServices() {
   configTime(7 * 3600, 0, "pool.ntp.org", "time.nist.gov");
 
   // --- ตั้งค่า Local OTA (ArduinoOTA) ---
+  if (strlen(OTA_PASSWORD) < MIN_OTA_PASSWORD_LENGTH) {
+    Serial.printf("[OTA] LAN update is off: set OTA_PASSWORD in secrets.h (at least %u characters)\n", (unsigned)MIN_OTA_PASSWORD_LENGTH);
+    return;
+  }
+  ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.setHostname(("Locker-" + String(MACHINE_ID)).c_str());
 
   ArduinoOTA.onStart([]() {
@@ -672,6 +979,7 @@ void startNetworkServices() {
     Serial.printf("Error[%u]: ", error);
   });
   ArduinoOTA.begin();
+  lanUpdateEnabled = true;
   Serial.println("Ready for Local OTA");
 }
 
@@ -738,27 +1046,12 @@ void maintainMqtt() {
   if (connectMqtt()) {
     Serial.println("[MQTT] Connected");
     mqttRetryDelay = 0;
+    confirmFirmware();
   } else {
     mqttRetryDelay = constrain(mqttRetryDelay * 2, MQTT_RETRY_MIN, MQTT_RETRY_MAX);
     Serial.printf("[MQTT] Connect failed, state=%d, retry in %lu s\n", client.state(), mqttRetryDelay / 1000);
   }
   lastMqttAttempt = millis();
-}
-
-void publishHeartbeat() {
-  ResourceMetrics metrics;
-  readResourceMetrics(metrics);
-  logResourceMetrics(metrics);
-
-  JsonDocument doc;
-  doc["machine_id"] = MACHINE_ID;
-  doc["type"] = "HEARTBEAT";
-  doc["operationalState"] = getOverallState();
-  doc["ts"] = getEpochMilli();
-  addTelemetry(doc);
-  if (PUBLISH_RESOURCE_METRICS) addResourceMetrics(doc, metrics);
-
-  publishDocument(doc, "Heartbeat");
 }
 
 void setup() {
@@ -771,6 +1064,8 @@ void setup() {
   Serial.begin(115200);
   updateRestartCount();
   readInterruptedSlots();
+  readFirmwareState();
+  Serial.println(FIRMWARE_INFO);
   Serial.printf("[SYS] Firmware %s, machine %s, restart %d, reset reason %d\n",
                 FIRMWARE_VERSION, MACHINE_ID, restartCount, (int)esp_reset_reason());
 
@@ -796,15 +1091,14 @@ void loop() {
   if (configValid && maintainWifi()) {
     maintainMqtt();
     client.loop();
-    ArduinoOTA.handle();
+    if (lanUpdateEnabled) ArduinoOTA.handle();
     publishLockEvents();
+    publishFirmwareReport();
+    runFirmwareUpdate();
   }
 
-  unsigned long now = millis();
-  if (now - lastHeartbeat > heartbeatInterval) {
-    lastHeartbeat = now;
-    publishHeartbeat();
-  }
+  publishHeartbeatIfDue();
+  rollBackFailedFirmware();
 
   delay(10); // คืนเวลาให้ idle task เพื่อให้ค่า CPU มีความหมาย
 }

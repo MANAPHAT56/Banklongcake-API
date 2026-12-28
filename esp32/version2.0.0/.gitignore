@@ -5,3 +5,9 @@ secrets.h
 # ผลลัพธ์จากการ build
 build/
 test/out/
+# ไฟล์ที่ build แล้วมีรหัส WiFi และ MQTT
+*.bin
+*.elf
+*.map
+# กุญแจลับสำหรับเซ็นเฟิร์มแวร์
+vending-ota-key*.json

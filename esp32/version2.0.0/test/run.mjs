@@ -1,7 +1,8 @@
 // ทดสอบเฟิร์มแวร์จำลองกับ Mosquitto จริง (ต้องมี Docker) วิธีรันอยู่ใน TEST_REPORT.md
-// node run.mjs <โฟลเดอร์ผลลัพธ์ของ build.sh>
+// node run.mjs <โฟลเดอร์ผลลัพธ์ของ build.sh> [ชื่อกลุ่ม]
 import { execFile, spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -68,7 +69,7 @@ function startDevice(broker, { binary = 'firmware', env = {} } = {}) {
       const exited = new Promise((resolve) => { child.once('exit', resolve); });
       child.stdin.end();
       // Docker Desktop ไม่ส่งการปิด stdin ต่อให้ container เป็นบางครั้ง
-      if (await Promise.race([exited, sleep(5000).then(() => 'timeout')]) === 'timeout') await docker('rm', '-f', name);
+      if (await Promise.race([exited, sleep(5000).then(() => 'timeout')]) === 'timeout') await docker('rm', '-f', name).catch(() => {}); // --rm อาจกำลังลบอยู่แล้ว
     },
   };
 }
@@ -92,7 +93,7 @@ const groups = {
     check('connects with credentials and publishes IDLE', await online(d) && await until(() => b.status.some((s) => s.operationalState === 'IDLE'), 3000));
     check('boot keeps all 12 locks off', d.opens() === 0 && d.gpio().filter((g) => g.level === 0).length === 12);
     const first = b.status[0];
-    check('status carries identity and version', first.machine_id === '5' && first.firmwareVersion === '2.0.0');
+    check('status carries identity and version', first.machine_id === '5' && first.firmwareVersion === '2.1.0');
 
     await b.send(door(5));
     await until(() => pulses(d).length === 1, 5000);
@@ -140,7 +141,7 @@ const groups = {
       ['bulk with one bad slot', JSON.stringify({ action: 'open_doors', slots: [1, 99], operationalState: 'DOOR_OPEN_ADMIN' }), 'Invalid slot number'],
       ['bulk without slots', JSON.stringify({ action: 'open_doors', slots: [], operationalState: 'DOOR_OPEN_ADMIN' }), 'Invalid slots array'],
       ['unsupported action', JSON.stringify({ action: 'start_fill_mode' }), 'Unsupported action'],
-      ['firmware url missing', JSON.stringify({ action: 'update_firmware' }), 'Missing firmware url'],
+      ['firmware update without id', JSON.stringify({ action: 'update_firmware', url: 'https://x/y' }), 'Firmware update needs a commandId'],
     ];
     for (const [name, body, reason] of bad) {
       const from = b.status.length;
@@ -232,8 +233,6 @@ const groups = {
     await sleep(4000);
     check('restart does not repeat the unlock', d.opens(4) === 1 && d.opens(6) === 0);
     check('restart count survives', b.status.some((s) => s.restartCount === 2));
-    await b.send({ action: 'update_firmware', url: 'https://example.invalid/fw.bin' });
-    check('failed OTA is reported and device keeps running', await until(() => b.status.some((s) => s.errorMessage === 'simulated download failure'), 3000));
     await d.stop();
 
     const wrong = startDevice(b, { env: { MQTT_PASS: 'wrong' } });
@@ -260,11 +259,99 @@ const groups = {
     check('missing configuration is reported at startup', await until(() => noConfig.has('[CONFIG] MQTT_SERVER'), 5000));
     await noConfig.stop();
   },
+
+  async firmware() {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const OTA_PUBLIC_KEY = publicKey.export({ type: 'spki', format: 'der' }).subarray(-65).toString('hex');
+    const file = Buffer.concat([Buffer.from([0xe9]), randomBytes(600_000)]);
+    const token = 'download-token';
+    const slow = { on: false };
+    const server = http.createServer(async (req, res) => {
+      if (req.headers.authorization !== `Bearer ${token}`) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, { 'Content-Length': file.length });
+      if (req.url === '/cut') { res.write(file.subarray(0, 100_000)); setTimeout(() => res.destroy(), 300); return; }
+      if (slow.on) { res.write(file.subarray(0, 300_000)); await sleep(4500); res.end(file.subarray(300_000)); return; }
+      res.end(req.url === '/tampered' ? Buffer.concat([file.subarray(0, -1), Buffer.from([file.at(-1) ^ 1])]) : file);
+    });
+    await new Promise((resolve) => { server.listen(0, resolve); });
+    const signFor = (machine, version = '2.2.0', key = privateKey) => sign('sha256',
+      Buffer.from(`vending-firmware-v1\n${machine}\n${version}\n${createHash('sha256').update(file).digest('hex')}`),
+      { key, dsaEncoding: 'ieee-p1363' }).toString('hex');
+    const order = (extra = {}) => ({
+      action: 'update_firmware', url: `https://host.docker.internal:${server.address().port}/ok`, token,
+      version: '2.2.0', size: file.length, signature: signFor(5), commandId: randomUUID(), ...extra,
+    });
+
+    const b = await startBroker('firmware');
+    const states = (command) => b.status.filter((s) => s.commandId === command.commandId && s.type === 'FIRMWARE_UPDATE');
+    const trail = (command) => states(command).map((s) => s.updateStatus).join('>');
+    const d = startDevice(b, { env: { OTA_PUBLIC_KEY } });
+    await online(d);
+    check('LAN update stays off without a password', d.has('LAN update is off') && !d.has('Ready for Local OTA'));
+
+    const other = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
+    const bad = [
+      ['signature from another key', { signature: signFor(5, '2.2.0', other) }, 'Firmware signature is not valid'],
+      ['file signed for another machine', { signature: signFor(2) }, 'Firmware signature is not valid'],
+      ['signature for another version', { version: '9.9.9' }, 'Firmware signature is not valid'],
+      ['changed file', { url: order().url.replace('/ok', '/tampered') }, 'Firmware signature is not valid'],
+      ['interrupted download', { url: order().url.replace('/ok', '/cut') }, 'Download was interrupted'],
+      ['wrong token', { token: 'nope' }, 'Server refused the firmware download'],
+      ['wrong size', { size: 1000 }, 'Firmware size does not match'],
+      ['plain http', { url: 'http://example.invalid/fw' }, 'Invalid firmware command'],
+      ['missing signature', { signature: undefined }, 'Invalid firmware command'],
+    ];
+    for (const [name, extra, reason] of bad) {
+      const command = order(extra);
+      await b.send(command);
+      await until(() => trail(command).endsWith('FAILED'), 10_000);
+      check(`update refused: ${name}`, states(command).at(-1)?.errorMessage === reason, states(command).at(-1)?.errorMessage);
+    }
+    check('refused updates never restart the machine', d.count('SIM restart') === 0 && d.count('[MQTT] Connected') === 1);
+
+    slow.on = true;
+    const good = order();
+    await b.send(good);
+    await until(() => trail(good) === 'DOWNLOADING', 3000);
+    await sleep(1000);
+    await b.send(door(4));
+    const second = order();
+    await b.send(second);
+    check('a paid door still opens during the download', await until(() => pulses(d).length === 1, 4500));
+    check('second update at the same time is refused', states(second)[0]?.errorMessage === 'Another firmware update is running');
+    await until(() => trail(good).endsWith('SUCCEEDED'), 25_000);
+    check('update installs, restarts and is confirmed', trail(good) === 'DOWNLOADING>RESTARTING>SUCCEEDED' && d.has('New firmware confirmed'), trail(good));
+    d.tell('reboot');
+    await until(() => d.count('[MQTT] Connected') === 3, 10_000);
+    await sleep(500);
+    check('confirmed firmware stays after another restart and is reported once', trail(good).split('SUCCEEDED').length === 2 && !d.has('previous version restored'));
+    slow.on = false;
+    await d.stop();
+
+    const lost = startDevice(b, { binary: 'firmware-metrics', env: { OTA_PUBLIC_KEY, OTA_PASSWORD: 'long-enough', SIM_NEW_FIRMWARE_OFFLINE: '1' } });
+    await online(lost);
+    check('LAN update starts with a password', lost.has('Ready for Local OTA') && !lost.has('long-enough'));
+    const broken = order();
+    await b.send(broken);
+    await until(() => trail(broken).endsWith('FAILED'), 30_000);
+    check('firmware that cannot connect is rolled back and reported', trail(broken) === 'DOWNLOADING>RESTARTING>FAILED'
+      && lost.has('rolling back') && states(broken).at(-1)?.errorMessage === 'New firmware did not work, previous version restored', trail(broken));
+    await lost.stop();
+
+    const noKey = startDevice(b);
+    await online(noKey);
+    const refused = order();
+    await b.send(refused);
+    check('update is refused when no public key is set', await until(() => states(refused)[0]?.errorMessage === 'OTA_PUBLIC_KEY is not set on this machine', 3000));
+    await noKey.stop();
+    server.close();
+    server.closeAllConnections();
+  },
 };
 
 await docker('network', 'create', run);
 try {
-  await Promise.all(Object.entries(groups).map(([name, fn]) => fn().catch((err) => check(`group ${name}`, false, err.message))));
+  await Promise.all(Object.entries(groups).filter(([name]) => !process.argv[3] || name === process.argv[3]).map(([name, fn]) => fn().catch((err) => check(`group ${name}`, false, err.message))));
 } finally {
   for (const id of (await docker('ps', '-aq', '--filter', `name=${run}`)).split(/\s+/).filter(Boolean)) {
     try { await docker('rm', '-f', id); } catch { /* --rm ลบไปแล้ว */ }

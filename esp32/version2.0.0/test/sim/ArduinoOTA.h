@@ -4,6 +4,7 @@
 typedef int ota_error_t;
 struct SimOta {
   void setHostname(const char*) {}
+  void setPassword(const char*) {}
   int getCommand() { return U_FLASH; }
   void onStart(std::function<void()>) {}
   void onEnd(std::function<void()>) {}

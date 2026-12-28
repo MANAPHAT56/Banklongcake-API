@@ -26,7 +26,11 @@
 {"action":"open_doors","slots":[1,2,3],"operationalState":"DOOR_OPEN_ADMIN","adminId":7,"commandId":"...","expiresAt":1798266030000}
 ```
 
-`{"action":"update_firmware","url":"https://..."}` คงไว้จากเฟิร์มแวร์เดิม backend ปัจจุบันไม่มีจุดที่ส่งคำสั่งนี้ `start_fill_mode` และ `end_fill_mode` ถูกถอดออก เพราะรายงานจากเซนเซอร์ และ backend ไม่ส่งแล้ว
+```json
+{"action":"update_firmware","url":"https://.../api/device/firmware/<commandId>","token":"...","version":"2.2.0","size":1150000,"signature":"<128 ตัว hex>","commandId":"...","expiresAt":1798266030000}
+```
+
+`update_firmware` ใช้กับเฟิร์มแวร์ 2.1.0 ขึ้นไป ต้องมีครบทุกช่อง ดู [OTA.md](OTA.md) `start_fill_mode` และ `end_fill_mode` ถูกถอดออก เพราะรายงานจากเซนเซอร์ และ backend ไม่ส่งแล้ว
 
 ### สถานะ
 
@@ -39,6 +43,7 @@
 | เริ่มจ่ายไฟกลอน | `DOOR_OPEN_CUSTOMER` หรือ `DOOR_OPEN_ADMIN`, `slot`, `adminId` | บันทึก log และส่งต่อหน้า Admin |
 | ตัดไฟแล้ว | `IDLE`, `slot`, `adminId` | เหมือน IDLE |
 | คำสั่งผิดหรือระบบผิดปกติ | `ERROR`, `errorMessage` | สร้างแจ้งเตือน ERROR |
+| อัปเดตเฟิร์มแวร์ | `type:"FIRMWARE_UPDATE"`, `commandId`, `updateStatus` (`DOWNLOADING`, `RESTARTING`, `SUCCEEDED`, `FAILED`), `errorMessage` | บันทึกใน `firmware_updates` ไม่สร้างแจ้งเตือน |
 | หลุดกะทันหัน (LWT) | `type:"LWT"` | ตู้เป็น OFFLINE |
 
 เวลาที่ backend ใช้: 45 วินาทีไม่มีข้อความ = STALE, 90 วินาที = OFFLINE

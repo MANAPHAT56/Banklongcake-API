@@ -1,5 +1,6 @@
 // Arduino/ESP32 API จำลองสำหรับรันเฟิร์มแวร์บน Linux ใช้ทดสอบเท่านั้น ไม่ใช่ฮาร์ดแวร์จริง
 #pragma once
+#include <algorithm>
 #include <chrono>
 #include <cstdarg>
 #include <cstdint>
@@ -24,6 +25,7 @@ typedef bool boolean;
 #define OUTPUT 3
 #define PROGMEM
 #define pgm_read_byte_near(p) (*(p))
+using std::min;
 #define constrain(v, lo, hi) ((v) < (lo) ? (lo) : ((v) > (hi) ? (hi) : (v)))
 
 inline auto simStart = std::chrono::steady_clock::now();

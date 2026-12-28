@@ -11,6 +11,7 @@ class WiFiClientSecure : public Client {
   int fd = -1;
 public:
   void setInsecure() {}
+  void setCACertBundle(const uint8_t*, size_t) {}
   void setHandshakeTimeout(unsigned long) {}
   int connect(const char* host, uint16_t port) override {
     stop();
@@ -34,6 +35,7 @@ public:
   }
   int available() override { int n = 0; if (fd >= 0) ioctl(fd, FIONREAD, &n); return n; }
   int read() override { uint8_t b; return fd >= 0 && recv(fd, &b, 1, MSG_DONTWAIT) == 1 ? b : -1; }
+  int read(uint8_t* data, size_t size) { return fd < 0 ? -1 : recv(fd, data, size, MSG_DONTWAIT); }
   void flush() override {}
   void stop() override { if (fd >= 0) close(fd); fd = -1; }
   uint8_t connected() override {

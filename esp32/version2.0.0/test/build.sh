@@ -7,8 +7,8 @@ build() { g++ -std=c++17 -O1 -Wall -Wextra -Wno-unused-parameter -fmax-errors=20
   /fw/test/sim/main.cpp /libs/PubSubClient/src/PubSubClient.cpp -pthread -o "$3"; }
 SRC=/fw/arduimo-test2/arduimo-test2.ino
 # run.mjs ใช้ตู้หมายเลข 5 ไม่ว่าเฟิร์มแวร์จะตั้งไว้เป็นเลขใด
-mkdir -p /tmp/v && sed 's/MACHINE_ID = "[0-9]*"/MACHINE_ID = "5"/' $SRC > /tmp/v/sketch.ino
-sed 's/NETWORK_STALL_TIMEOUT = 120000/NETWORK_STALL_TIMEOUT = 5000/' /tmp/v/sketch.ino > /tmp/v/fast-stall.ino
+mkdir -p /tmp/v && sed 's/#define MACHINE_ID "[0-9]*"/#define MACHINE_ID "5"/' $SRC > /tmp/v/sketch.ino
+sed 's/NETWORK_STALL_TIMEOUT = 120000/NETWORK_STALL_TIMEOUT = 5000/;s/FIRMWARE_TRIAL_TIMEOUT = 300000/FIRMWARE_TRIAL_TIMEOUT = 8000/' /tmp/v/sketch.ino > /tmp/v/fast-stall.ino
 build /tmp/v/sketch.ino false /out/firmware &
 A=$!
 build /tmp/v/fast-stall.ino true /out/firmware-metrics

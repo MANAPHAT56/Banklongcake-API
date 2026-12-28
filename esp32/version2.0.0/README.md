@@ -9,7 +9,7 @@ ESP32 รับคำสั่งปลดล็อกจาก backend ผ่�
 | รายการ | ที่ใช้ build |
 |---|---|
 | บอร์ด | ESP32 Dev Module (`esp32:esp32:esp32`) |
-| Arduino core | esp32 3.3.11 |
+| Arduino core | esp32 4.0.0 (2.0.0 ใช้ 3.3.11) |
 | PubSubClient | 2.8 |
 | ArduinoJson | 7.4.3 |
 | กลอน | 12 ช่อง GPIO 16, 17, 18, 19, 23, 25, 26, 27, 32, 33, 4, 5 (ช่อง 1 ถึง 12) จ่ายไฟเมื่อ HIGH |
@@ -18,7 +18,7 @@ ESP32 รับคำสั่งปลดล็อกจาก backend ผ่�
 
 ## ตั้งค่า
 
-1. คัดลอก `arduimo-test2/secrets.h.example` เป็น `arduimo-test2/secrets.h` แล้วใส่ค่า WiFi และ MQTT
+1. คัดลอก `arduimo-test2/secrets.h.example` เป็น `arduimo-test2/secrets.h` แล้วใส่ค่า WiFi, MQTT, `OTA_PASSWORD` และ `OTA_PUBLIC_KEY` (ดู [OTA.md](OTA.md))
 2. ตั้ง `MACHINE_ID` ใน `arduimo-test2.ino` ให้ตรงกับ `machines.id` ในฐานข้อมูล **แต่ละตู้ต้อง build แยกกัน** ถ้าใช้ไฟล์เดียวกันหลายตู้ ทุกตู้จะใช้รหัสเดียวกันและแย่งการเชื่อมต่อกัน
 
 3. ลำดับอัปเดต: deploy backend ก่อนหรือหลังก็ได้ แต่ตู้จะตรวจคำสั่งเก่าได้เมื่ออัปเดตครบทั้งสองฝั่ง
@@ -42,6 +42,6 @@ Serial 115200 baud คำนำหน้า: `[SYS]` ระบบและ RAM/C
 
 - ไม่มีเซนเซอร์แล้ว เฟิร์มแวร์บอกได้แค่ว่าจ่ายไฟกลอนครบ 3 วินาที **ยืนยันไม่ได้ว่าประตูเปิดหรือลูกค้าได้สินค้า** และตรวจการงัดตู้ไม่ได้
 - ตู้ต้องออก NTP ได้ (UDP 123) ไม่อย่างนั้นจะไม่ออนไลน์ เพราะตรวจเวลาหมดอายุของคำสั่งไม่ได้ ดู [MQTT_CONTRACT.md](MQTT_CONTRACT.md)
-- TLS ไม่ตรวจใบรับรองของ broker (`setInsecure`) และ OTA ผ่าน LAN ไม่มีรหัสผ่าน เหมือนเวอร์ชันเดิม
+- TLS ไม่ตรวจใบรับรองของ broker (`setInsecure`) เหมือนเวอร์ชันเดิม ส่วนการดาวน์โหลดเฟิร์มแวร์ตรวจใบรับรองและลายเซ็น
 
-เอกสารอื่น: [AUDIT_REPORT.md](AUDIT_REPORT.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TELEMETRY.md](TELEMETRY.md), [CHANGELOG.md](CHANGELOG.md), [CODING_STANDARDS.md](CODING_STANDARDS.md)
+เอกสารอื่น: [AUDIT_REPORT.md](AUDIT_REPORT.md), [ARCHITECTURE.md](ARCHITECTURE.md), [OTA.md](OTA.md), [TELEMETRY.md](TELEMETRY.md), [CHANGELOG.md](CHANGELOG.md), [CODING_STANDARDS.md](CODING_STANDARDS.md)
