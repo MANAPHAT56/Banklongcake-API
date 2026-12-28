@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { expireTransactions } from '../workers/expireTransactionsWorker.js';
 import { reconcileStripePayouts, exportPayoutsToExcel } from '../workers/stripePayoutWorker.js';
 import { rollUpDailyMetrics } from '../services/machineMetricsService.js';
+import { expireFirmwareUpdates } from '../services/firmwareService.js';
 import { logger } from '../lib/logger.js';
 
 export function startScheduler() {
@@ -18,6 +19,11 @@ export function startScheduler() {
         'scheduler.expire_transactions_failed',
         err.message,
       );
+    }
+    try {
+      await expireFirmwareUpdates();
+    } catch (err) {
+      logger.error('scheduler.expire_firmware_failed', err.message);
     }
   });
 

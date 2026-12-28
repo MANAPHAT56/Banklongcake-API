@@ -10,6 +10,7 @@ import { buildTransactionSnapshot } from '../utils/transactionSnapshot.js';
 import { notifyOrder } from './paymentEventService.js';
 import { qrPng } from './qrService.js';
 import { lockSlot } from './slotStatusService.js';
+import { isUpdatingFirmware } from './firmwareService.js';
 
 const MIN_SLOT = 1;
 const MAX_SLOT = 12;
@@ -95,6 +96,7 @@ async function reserve(tx, machineId, slotNumber, token) {
   });
   if (machine.status !== 'ACTIVE') throw createError('Machine is not in service', 409, 'MACHINE_UNAVAILABLE');
   if (machine.connectionStatus !== 'ONLINE') throw createError('Machine is offline', 409, 'MACHINE_OFFLINE');
+  if (await isUpdatingFirmware(tx, machineId)) throw createError('Machine is updating', 409, 'MACHINE_UNAVAILABLE');
   if (!locked) throw createError(`Slot ${slotNumber} is not configured`, 404, 'SLOT_NOT_FOUND');
   if (locked.status === 'UNAVAILABLE') throw createError(`Slot ${slotNumber} is unavailable`, 409, 'SLOT_UNAVAILABLE');
 

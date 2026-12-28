@@ -134,6 +134,7 @@ model Machine {
   registrationRequests MachineRegistrationRequest[]
   slots                Slot[]
   metrics              MachineMetric[]
+  firmwareUpdates      FirmwareUpdate[]
   transactions         Transaction[]
   notifications        Notification[]
   adminLogs            AdminLog[] // 👈 เพิ่มบรรทัดนี้เพื่อผูกกับตารางประวัติ
@@ -178,6 +179,35 @@ model MachineMetric {
   @@id([machineId, period, startsAt])
   @@index([period, startsAt])
   @@map("machine_metrics")
+}
+
+enum FirmwareUpdateStatus {
+  SENT
+  DOWNLOADING
+  RESTARTING
+  SUCCEEDED
+  FAILED
+}
+
+model FirmwareUpdate {
+  id           Int                  @id @default(autoincrement())
+  machineId    Int                  @map("machine_id")
+  commandId    String               @unique @map("command_id") @db.Char(36)
+  version      String               @db.VarChar(32)
+  fileSize     Int                  @map("file_size")
+  tokenHash    String               @map("token_hash") @db.Char(64)
+  /// มีรหัส WiFi และ MQTT ของตู้ ล้างทันทีที่อัปเดตจบ
+  content      Bytes?               @db.LongBlob
+  status       FirmwareUpdateStatus @default(SENT)
+  errorMessage String?              @map("error_message") @db.VarChar(255)
+  createdAt    DateTime             @default(now()) @map("created_at")
+  finishedAt   DateTime?            @map("finished_at")
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([machineId, createdAt])
+  @@index([status, createdAt])
+  @@map("firmware_updates")
 }
 
 model Product {
@@ -422,6 +452,7 @@ enum AdminActionType {
   PRODUCT_RESTORED
 
   USER_ROLE_UPDATED
+  FIRMWARE_UPDATE_STARTED
 }
 
 model MachineRegistrationCode {

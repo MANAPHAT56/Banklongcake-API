@@ -21,6 +21,7 @@ import {
 import { storeLatestTelemetry } from './telemetryService.js';
 import { recordMetrics } from './machineMetricsService.js';
 import { recordDispenseResult } from './dispenseResultService.js';
+import { recordFirmwareStatus } from './firmwareService.js';
 import {
   broadcastMachineStatus,
 } from '../routes/machineStream.js';
@@ -244,6 +245,14 @@ function attachClientListeners(mqttClient) {
 
     await setConnectionStatus(machineId, 'ONLINE');
 
+
+    // ผลของการอัปเดตเฟิร์มแวร์ รวมถึงคำสั่งที่ตู้ปฏิเสธก่อนเริ่ม ไม่ใช่สถานะของตู้
+    try {
+      if (await recordFirmwareStatus(machineId, payload)) return;
+    } catch (err) {
+      logMqttError('mqtt.firmware_status_failed', 'Failed to record a firmware update status', { machineId, message: err.message });
+      if (payload.type === 'FIRMWARE_UPDATE') return;
+    }
 
     // ── HEARTBEAT: แยกออกมาต่างหาก ────────────────────────────
     // heartbeat ไม่มี operationalState จริง ไม่ควรไปแตะ notification
@@ -508,7 +517,9 @@ export async function publishMachineCommand(machineId, command, logMeta = {}) {
   const topic = getCommandTopic(machineId);
   const message = { commandId: randomUUID(), ...command, expiresAt: Date.now() + COMMAND_TTL_MS };
   const payload = JSON.stringify(message);
-  const meta = { topic, machine_id: machineId, command_id: message.commandId, payload, ...logMeta };
+  // token ดาวน์โหลดเฟิร์มแวร์ต้องไม่ลง log
+  const logged = message.token ? JSON.stringify({ ...message, token: '[hidden]' }) : payload;
+  const meta = { topic, machine_id: machineId, command_id: message.commandId, payload: logged, ...logMeta };
 
   try {
     await publishOnce(await connectMqtt(), topic, payload);

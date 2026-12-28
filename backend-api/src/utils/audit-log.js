@@ -226,3 +226,14 @@ export async function logProductRestored({ userId, productId, name, price, ipAdd
     ipAddress, userAgent,
   });
 }
+
+export async function logFirmwareUpdateStarted({ userId, machineId, version, commandId, ipAddress, userAgent }) {
+  return writeLog({
+    userId, machineId,
+    action: 'FIRMWARE_UPDATE_STARTED',
+    details: { machineId, version, commandId },
+    targetType: 'MACHINE',
+    targetId: machineId,
+    ipAddress, userAgent,
+  });
+}

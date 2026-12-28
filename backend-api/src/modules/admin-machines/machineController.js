@@ -186,7 +186,7 @@ function machineDataFromBody(body = {}, { partial = false } = {}) {
   return data;
 }
 
-async function findMachineByUuid(uuid, { includeDeleted = false } = {}) {
+export async function findMachineByUuid(uuid, { includeDeleted = false } = {}) {
   assertMachineUuid(uuid);
   const machine = await prisma.machine.findFirst({
     where: {

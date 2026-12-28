@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import cookieParser from 'cookie-parser'; // 1. เพิ่มการ Import cookie-parser
 import routes from './routes/index.js';
+import firmwareDownloadRoutes from './modules/firmware/firmwareDownloadRoutes.js';
 import webhookRoutes from './routes/webhookRoutes.js';
 import { accessLogMiddleware } from './middleware/accessLogMiddleware.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
@@ -43,6 +44,7 @@ app.use(
 );
 
 app.use(express.json());
+app.use('/api/device/firmware', firmwareDownloadRoutes);
 app.use('/api', routes);
 app.use(notFoundHandler);
 app.use(errorHandler);

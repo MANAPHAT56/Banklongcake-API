@@ -48,6 +48,7 @@ export async function request(method, path, { cookie, token, body } = {}) {
 
 export const userCookie = (user) =>
   `authToken=${jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: '15m' })}`;
+export const appUrl = () => baseUrl;
 export const websocketUrl = () => `${baseUrl.replace('http', 'ws')}/api/payments/ws`;
 
 export const placeOrder = (machine, slotNumber, token) => request('POST', `/api/customer/machines/${machine.uuid}/orders`, {
