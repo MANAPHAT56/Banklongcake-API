@@ -91,8 +91,8 @@ services:
 
   device-ui:
     build:
-      context: .
-      dockerfile: docker/device-ui/Dockerfile.dev
+      context: ../Banklongcake-cDevice-UI
+      dockerfile: ../vending-system/docker/device-ui/Dockerfile.dev
     restart: unless-stopped
     environment:
       VITE_PROXY_API_TARGET: http://backend:3000
@@ -101,13 +101,13 @@ services:
     depends_on: [backend]
     develop:
       watch:
-        - { action: sync, path: ./Banklongcake-cDevice-UI/src, target: /app/src }
-        - { action: rebuild, path: ./Banklongcake-cDevice-UI/package-lock.json }
+        - { action: sync, path: ../Banklongcake-cDevice-UI/src, target: /app/src }
+        - { action: rebuild, path: ../Banklongcake-cDevice-UI/package-lock.json }
 
   admin:
     build:
-      context: .
-      dockerfile: docker/admin/Dockerfile.dev
+      context: ../Banklongcake-admin
+      dockerfile: ../vending-system/docker/admin/Dockerfile.dev
     restart: unless-stopped
     environment:
       VITE_PROXY_API_TARGET: http://backend:3000
@@ -116,13 +116,13 @@ services:
     depends_on: [backend]
     develop:
       watch:
-        - { action: sync, path: ./Banklongcake-admin/src, target: /app/src }
-        - { action: rebuild, path: ./Banklongcake-admin/package-lock.json }
+        - { action: sync, path: ../Banklongcake-admin/src, target: /app/src }
+        - { action: rebuild, path: ../Banklongcake-admin/package-lock.json }
 
   website:
     build:
-      context: .
-      dockerfile: docker/website/Dockerfile.dev
+      context: ../Banklongcake-UI
+      dockerfile: ../vending-system/docker/website/Dockerfile.dev
     restart: unless-stopped
     environment:
       VITE_PROXY_API_TARGET: http://backend:3000
@@ -133,8 +133,8 @@ services:
     depends_on: [backend]
     develop:
       watch:
-        - { action: sync, path: ./Banklongcake-UI/src, target: /app/src }
-        - { action: rebuild, path: ./Banklongcake-UI/bun.lock }
+        - { action: sync, path: ../Banklongcake-UI/src, target: /app/src }
+        - { action: rebuild, path: ../Banklongcake-UI/bun.lock }
 
   phpmyadmin:
     image: phpmyadmin:5

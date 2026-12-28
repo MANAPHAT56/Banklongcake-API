@@ -8,12 +8,12 @@ A multi-part smart vending platform for a cake business. Customers can discover 
 
 | Application | Directory | Purpose |
 | --- | --- | --- |
-| Public website | `Banklongcake-UI/` | Cake catalog, product details, machine locations, and availability |
-| Customer ordering | `Banklongcake-cDevice-UI/` | Page opened by the QR on a machine: choose, order, and pay on the phone |
-| Admin dashboard | `Banklongcake-admin/` | Protected tools for managing machines, products, transactions, notifications, and machine QR codes |
+| Public website | `../Banklongcake-UI/` | Cake catalog, product details, machine locations, and availability |
+| Customer ordering | `../Banklongcake-cDevice-UI/` | Page opened by the QR on a machine: choose, order, and pay on the phone |
+| Admin dashboard | `../Banklongcake-admin/` | Protected tools for managing machines, products, transactions, notifications, and machine QR codes |
 | Backend API | `backend-api/` | REST API, authentication, payment flows, machine integrations, and background services |
 | Previous backend | `backend-api-oldversion/` | Copy of the backend before the QR-only redesign, for reference and rollback |
-| Machine kiosk (retired) | `Banklongcake-Kiosk-UI/` | Works only with `backend-api-oldversion/` |
+| Machine kiosk (retired) | `../Banklongcake-Kiosk-UI/` | Works only with `backend-api-oldversion/` |
 
 ## How the system fits together
 
@@ -91,7 +91,7 @@ The API listens on port `3000` by default. Database migrations require a reachab
 In a separate terminal, install dependencies and start the application you want to work on:
 
 ```powershell
-cd Banklongcake-UI
+cd ../Banklongcake-UI
 npm install
 npm run dev
 ```

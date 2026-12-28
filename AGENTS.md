@@ -11,7 +11,7 @@ Read [AI_GIT_WORKFLOW.md](AI_GIT_WORKFLOW.md) in full before any Git write opera
 
 Specific to this repository:
 
-- The root repository and each `Banklongcake-*` folder have separate `.git` directories. Run Git inside the folder that owns the file, and never stage a `Banklongcake-*` folder from the root.
+- The web apps are separate repositories in `Banklongcake-*` folders next to this one (`../Banklongcake-admin` and so on). Run Git inside the repository that owns the file.
 - The working tree usually holds uncommitted work from other tasks. Leave it alone and stage only your own files.
 - `Banklongcake-admin` and `Banklongcake-cDevice-UI` track `node_modules`. Do not stage changes under `node_modules`.
 - Pushing to `main` of the root repository deploys the backend to the production server and runs its migrations (`.github/workflows/deploy.yml`). Say so and get explicit approval before that push.
@@ -29,5 +29,5 @@ Specific to this repository:
 
 - Whole system: [docker/README.md](docker/README.md).
 - Backend tests, in `backend-api`: set `TEST_DATABASE_URL` (a local database whose name ends in `_test`) and `TEST_REDIS_URL`, then run `npm test`. The tests erase both.
-- Web apps, in each folder: `npm run build`.
+- Web apps, in each `../Banklongcake-*` folder: `npm run build`.
 - Shared styles, from the root: `node design-system/sync.mjs --check`.

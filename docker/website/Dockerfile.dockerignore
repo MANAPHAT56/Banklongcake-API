@@ -1,0 +1,9 @@
+# context คือ repo ของแอปที่อยู่ข้าง vending-system
+**/node_modules
+**/.git
+**/.env
+**/.env.*
+!**/.env.example
+**/dist
+**/build
+**/*.md

@@ -1,8 +1,8 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY Banklongcake-UI/package.json Banklongcake-UI/bun.lock Banklongcake-UI/bunfig.toml ./
+COPY package.json bun.lock bunfig.toml ./
 # ไม่ใช้ --frozen-lockfile เพราะ bun.lock ยังไม่ตรงกับ package.json
 RUN npm install -g bun@1 && bun install
-COPY Banklongcake-UI ./
+COPY . ./
 EXPOSE 5173
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173", "--strictPort"]

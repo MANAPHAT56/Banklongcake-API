@@ -9,6 +9,12 @@
 
 แต่ละโฟลเดอร์มี `Dockerfile` (production) และ `Dockerfile.dev` (development)
 
+repo ของหน้าเว็บ (`Banklongcake-*`) ต้องวางอยู่ข้างโฟลเดอร์ `vending-system` ถ้าจะ build `Dockerfile` ของหน้าเว็บเอง เช่น admin:
+
+```powershell
+docker build -f docker/admin/Dockerfile --build-context root=. ../Banklongcake-admin
+```
+
 ## Development
 
 ไม่ต้องมีไฟล์ `.env` รันจากโฟลเดอร์หลักของโปรเจกต์:

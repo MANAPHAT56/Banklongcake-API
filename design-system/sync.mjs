@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const source = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(source);
 const files = ['tokens.css', 'components.css'];
-const targets = ['Banklongcake-admin', 'Banklongcake-cDevice-UI'].map((repo) => path.join(root, repo, 'src/styles/design-system'));
+const targets = ['Banklongcake-admin', 'Banklongcake-cDevice-UI'].map((repo) => path.join(root, '..', repo, 'src/styles/design-system'));
 const check = process.argv.includes('--check');
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : null);
 const problems = [];
