@@ -38,9 +38,9 @@ docker compose down
 
 ## Production
 
-- **Backend:** `docker-compose.production.yml` รัน backend, MySQL, Redis และ nginx ของ `api.banklongcake.co` ติดตั้งและดูแลตาม [deploy/README.md](../deploy/README.md)
+- **Backend:** `docker-compose.production.yml` รัน backend, MySQL, Redis, Mosquitto และ nginx ของ `api.banklongcake.co` ติดตั้งและดูแลตาม [deploy/README.md](../deploy/README.md)
 - **หน้าเว็บ:** Cloudflare Pages build จาก `main` ของแต่ละ repo `Dockerfile` ของ `device-ui`, `admin` และ `website` ไม่ได้ใช้ในชุดนี้ เก็บไว้เผื่อย้ายกลับมารันเอง
-- **MQTT:** broker อยู่บน cloud
+- **MQTT:** ตู้ต่อที่ `mqtt.banklongcake.co:8883` (TLS และรหัสผ่าน) ค่าตั้งอยู่ใน `mosquitto/production` ส่วน `mosquitto/mosquitto.conf` ไม่มีรหัสผ่าน ใช้เฉพาะ development
 
 push เข้า `main` ของ repo หลักจะ deploy backend และรัน migration อัตโนมัติ (`.github/workflows/deploy.yml`)
 

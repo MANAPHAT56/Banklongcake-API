@@ -1,5 +1,5 @@
-# Production บนเซิร์ฟเวอร์: เฉพาะ backend ฐานข้อมูล และ nginx ที่รับ https://api.banklongcake.co
-# หน้าเว็บทุกตัวอยู่บน Cloudflare Pages และ MQTT broker อยู่บน cloud
+# Production บนเซิร์ฟเวอร์: backend ฐานข้อมูล MQTT broker และ nginx ที่รับ https://api.banklongcake.co
+# หน้าเว็บทุกตัวอยู่บน Cloudflare Pages
 #
 # ติดตั้งและอัปเดตผ่านสคริปต์ใน deploy/ ดู deploy/README.md
 
@@ -48,6 +48,26 @@ services:
       timeout: 5s
       retries: 10
 
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: vending-prod-mosquitto
+    restart: always
+    logging: *logging
+    mem_limit: 64m
+    ports:
+      # เฉพาะ TLS ส่วน 1883 ใช้ภายใน Docker
+      - "0.0.0.0:8883:8883"
+    volumes:
+      - ${MOSQUITTO_DIR:-/etc/cakebin/mosquitto}:/mosquitto/config:ro
+      - mosquitto_prod_data:/mosquitto/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "1883"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
   backend:
     image: vending-prod-backend
     build:
@@ -64,10 +84,14 @@ services:
       PORT: 3000
       DATABASE_URL: mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-vending_system}
       REDIS_URL: redis://redis:6379
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+      MQTT_PROTOCOL: mqtt
+      MQTT_USERNAME: backend
       CUSTOMER_WEB_URL: ${CUSTOMER_WEB_URL:?set CUSTOMER_WEB_URL to the address of the customer ordering page}
     depends_on:
       mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
+      mosquitto: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
       interval: 10s
@@ -82,8 +106,9 @@ services:
     logging: *logging
     mem_limit: 128m
     ports:
-      - "80:80"
-      - "443:443"
+      # IPv4 เท่านั้น: ผ่าน IPv6 แล้ว nginx ไม่เห็น IP ต้นทาง จึงกรองให้เหลือแต่ Cloudflare ไม่ได้
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
     volumes:
       # อยู่นอก repo: ใบรับรองใน docker/nginx/certs เคยถูก commit จึงห้ามใช้
       - ${CERT_DIR:-/etc/cakebin/certs}:/etc/nginx/certs:ro
@@ -94,3 +119,4 @@ services:
 volumes:
   mysql_prod_data:
   redis_prod_data:
+  mosquitto_prod_data:

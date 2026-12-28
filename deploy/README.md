@@ -1,11 +1,11 @@
 # ติดตั้ง backend บนเซิร์ฟเวอร์
 
-เซิร์ฟเวอร์รันเฉพาะ backend, MySQL, Redis และ nginx ที่รับ `https://api.banklongcake.co`
-หน้าเว็บอยู่บน Cloudflare Pages ส่วน MQTT อยู่บน broker ภายนอก (เช่น HiveMQ Cloud)
+เซิร์ฟเวอร์รัน backend, MySQL, Redis, Mosquitto (`mqtt.banklongcake.co:8883`) และ nginx (`https://api.banklongcake.co`)
+หน้าเว็บอยู่บน Cloudflare Pages
 
 GitHub Actions ([deploy.yml](../.github/workflows/deploy.yml)) ทำให้ทั้งหมด ตั้งแต่ติดตั้งครั้งแรกจนถึงอัปเดต
 
-**เครื่องที่ใช้:** Ubuntu 24.04, 2 vCPU, แรม 2 GB ขึ้นไป (`setup.sh` เพิ่ม swap 2 GB), SSD 40 GB เปิด port 22, 80 และ 443
+**เครื่องที่ใช้:** Ubuntu 24.04, 2 vCPU, แรม 2 GB ขึ้นไป (`setup.sh` เพิ่ม swap 2 GB), SSD 40 GB เปิด port 22, 80, 443 และ 8883
 
 ## 1. ใส่ GitHub Secrets
 
@@ -21,11 +21,9 @@ repo นี้เป็น public **ห้ามใส่ค่าลับใ�
 | `SERVER_PASSWORD` | รหัสผ่านของ root | ตัวที่เปลี่ยนใหม่แล้ว |
 | `ORIGIN_CERT` | ใบรับรอง ทั้งก้อนรวมบรรทัด BEGIN และ END | Cloudflare > `banklongcake.co` > SSL/TLS > Origin Server > Create Certificate |
 | `ORIGIN_KEY` | Private key ทั้งก้อน แสดงครั้งเดียวตอนสร้าง | หน้าเดียวกัน |
-| `STRIPE_SECRET_KEY` | `sk_live_...` หรือ `sk_test_...` | Stripe > Developers > API keys |
+| `STRIPE_SECRET_KEY` | `rk_live_...` หรือ `rk_test_...` แบบ Custom permissions: PaymentIntents = Write, Payouts = Read | Stripe > Developers > API keys |
 | `STRIPE_WEBHOOK_SECRET` | `whsec_...` | Stripe > Webhooks ของ endpoint `https://api.banklongcake.co/webhooks/stripe` |
-| `MQTT_BROKER_URL` | `mqtts://<ที่อยู่ broker>:8883` | HiveMQ > Cluster > Overview |
-| `MQTT_USERNAME` | ชื่อผู้ใช้ของ backend | HiveMQ > Access Management แยกคนละบัญชีกับตู้ |
-| `MQTT_PASSWORD` | รหัสผ่านของ backend | หน้าเดียวกัน |
+| `MQTT_DEVICE_PASSWORD` | รหัสที่ตู้ใช้ต่อ MQTT อย่างน้อย 16 ตัว ใช้ `A-Z a-z 0-9 _ -` | ตั้งเอง แล้วใส่ค่าเดียวกันใน `secrets.h` ของ ESP32 |
 
 ห้ามใช้ใบรับรองใน `docker/nginx/certs` เพราะกุญแจเคยถูก commit ให้ออกใบใหม่แล้ว Revoke ใบเดิม
 
@@ -39,7 +37,7 @@ repo นี้เป็น public **ห้ามใส่ค่าลับใ�
 
 ### ไม่ต้องใส่
 
-- รหัส MySQL, `JWT_SECRET` และ `JWT_REFRESH_SECRET`: `setup.sh` สุ่มในเซิร์ฟเวอร์ครั้งแรก
+- รหัส MySQL, JWT และรหัส MQTT ของ backend: `setup.sh` สุ่มในเซิร์ฟเวอร์ครั้งแรก
 - ที่อยู่หน้าเว็บ, CORS, `GOOGLE_CLIENT_ID`: อยู่ใน [env.template](env.template)
 
 ค่าที่ไม่ได้ตั้งใน Secrets จะคงค่าเดิมในเซิร์ฟเวอร์ ถ้าจะลบต้องแก้ `/root/CakeBin/.env.production` เอง
@@ -54,12 +52,34 @@ repo นี้เป็น public **ห้ามใส่ค่าลับใ�
 ## 3. หลัง deploy ครั้งแรก
 
 1. Cloudflare > DNS: แก้ A record `api` เป็น IP ใหม่ เปิด Proxy ไว้ และตั้ง SSL/TLS เป็น **Full (strict)**
-2. เปิด https://api.banklongcake.co/api/health ต้องได้ `"status":"ok"`
-3. ฐานข้อมูลใหม่ยังไม่มีแอดมิน สมัครที่ https://admin.banklongcake.co แล้วเข้า SSH ไปให้สิทธิ์
+2. Cloudflare > DNS: เพิ่ม A record `mqtt` เป็น IP เดียวกัน แบบ **DNS only (เมฆสีเทา)** เพราะ proxy ของ Cloudflare ไม่ผ่าน MQTT
+3. เปิด https://api.banklongcake.co/api/health ต้องได้ `"status":"ok"`
+4. ฐานข้อมูลใหม่ยังไม่มีแอดมิน สมัครที่ https://admin.banklongcake.co แล้วเข้า SSH ไปให้สิทธิ์
 
    ```bash
    bash /root/CakeBin/deploy/make-admin.sh you@example.com
    ```
+
+## ต่อตู้ ESP32
+
+ใส่ใน `secrets.h` ของเฟิร์มแวร์ แล้วแฟลชใหม่:
+
+| ค่า | ใส่ |
+|---|---|
+| `MQTT_SERVER` | `mqtt.banklongcake.co` |
+| `MQTT_PORT` | `8883` |
+| `MQTT_USER` | `machine` |
+| `MQTT_PASS` | ค่าเดียวกับ `MQTT_DEVICE_PASSWORD` |
+
+ผู้ใช้ `machine` ส่งได้เฉพาะ `vending/{id}/status` และรับได้เฉพาะ `vending/{id}/command` ทุกตู้ใช้บัญชีเดียวกัน ถ้ารหัสหลุดต้องเปลี่ยนใน GitHub Secrets และแฟลชทุกตู้
+
+เฟิร์มแวร์ 2.0.0 ยังไม่ตรวจใบรับรองของ broker (`setInsecure`) ใบรับรองที่ใช้ตรวจได้อยู่ที่ `/etc/cakebin/mosquitto/server.crt` อายุ 10 ปี
+
+## ความปลอดภัย
+
+- port 80 และ 443 รับเฉพาะ IP ของ Cloudflare ([cloudflare.conf](../docker/nginx/production/cloudflare.conf)) เพราะ `mqtt` เปิดเผย IP ของเครื่อง ถ้า Cloudflare เพิ่มช่วง IP ต้องอัปเดตไฟล์นี้
+- MySQL, Redis และ MQTT port 1883 ใช้ได้เฉพาะภายใน Docker
+- เปลี่ยนรหัส root จากในอีเมลของผู้ให้บริการก่อนใช้งาน
 
 ## งานประจำ
 
@@ -89,8 +109,8 @@ docker exec vending-prod-mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --de
 | `ยังไม่ได้ใส่ GitHub Secrets` | เพิ่มชื่อที่แจ้ง แล้วกด Re-run |
 | `Permission denied` ตอน SSH | `SERVER_PASSWORD` ไม่ตรงกับรหัสของ root |
 | `Host key verification failed` | ลง OS ใหม่แล้วกุญแจเครื่องเปลี่ยน ให้อัปเดต `known_hosts` (ดูด้านล่าง) |
-| `ยังไม่เชื่อมต่อ MQTT` | `MQTT_BROKER_URL` ต้องขึ้นต้น `mqtts://` และลงท้าย `:8883` ชื่อผู้ใช้ต้องอ่านเขียน `vending/#` ได้ |
-| Cloudflare 521 หรือ 522 | nginx ไม่ทำงาน หรือผู้ให้บริการปิด port 443 |
+| ตู้ต่อ MQTT ไม่ได้ | `docker logs vending-prod-mosquitto` ถ้าขึ้น `not authorised` รหัสไม่ตรงกับ `MQTT_DEVICE_PASSWORD` ถ้าไม่เห็นการต่อเลย DNS `mqtt` ต้องเป็นเมฆสีเทา และผู้ให้บริการต้องเปิด port 8883 |
+| Cloudflare 520, 521 หรือ 522 | nginx ไม่ทำงาน, ผู้ให้บริการปิด port 443 หรือ Cloudflare มีช่วง IP ใหม่ที่ไม่อยู่ใน `cloudflare.conf` |
 | Cloudflare 526 | ใบรับรองไม่ใช่ใบ Origin ของ `banklongcake.co` |
 | หน้าเว็บเชื่อมต่อไม่ได้ แต่ `/api/health` ปกติ | ที่อยู่หน้าเว็บต้องอยู่ใน `CORS_ORIGIN` |
 | จ่ายเงินแล้วรายการไม่เปลี่ยน | Stripe > Webhooks ดูว่าส่งสำเร็จไหม และ `STRIPE_WEBHOOK_SECRET` ตรงกันไหม |

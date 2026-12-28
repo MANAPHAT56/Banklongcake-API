@@ -1,0 +1,8 @@
+# ตู้ส่งสถานะและรับคำสั่งได้ แต่สั่งเปิดช่องเองไม่ได้
+user machine
+topic write vending/+/status
+topic read vending/+/command
+
+user backend
+topic read vending/+/status
+topic write vending/+/command

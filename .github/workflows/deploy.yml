@@ -65,9 +65,7 @@ jobs:
           ORIGIN_KEY: ${{ secrets.ORIGIN_KEY }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-          MQTT_BROKER_URL: ${{ secrets.MQTT_BROKER_URL }}
-          MQTT_USERNAME: ${{ secrets.MQTT_USERNAME }}
-          MQTT_PASSWORD: ${{ secrets.MQTT_PASSWORD }}
+          MQTT_DEVICE_PASSWORD: ${{ secrets.MQTT_DEVICE_PASSWORD }}
           AWS_REGION: ${{ secrets.AWS_REGION }}
           AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
           AWS_S3_ENDPOINT: ${{ secrets.AWS_S3_ENDPOINT }}

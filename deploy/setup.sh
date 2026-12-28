@@ -23,19 +23,27 @@ mkdir -p "$CERT_DIR" "$BACKUP_DIR"
 printf 'SHELL=/bin/bash\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\n30 3 * * * root bash %q >> /var/log/cakebin-backup.log 2>&1\n' "$ROOT/deploy/backup.sh" > /etc/cron.d/cakebin-backup
 chmod 644 /etc/cron.d/cakebin-backup
 
-echo "== ค่าตั้ง"
-if [ ! -f "$ENV_FILE" ]; then
-  secret() { openssl rand -hex 32; }
-  sed -e "s/^MYSQL_ROOT_PASSWORD=.*/&$(secret)/" -e "s/^MYSQL_PASSWORD=.*/&$(secret)/" \
-      -e "s/^JWT_SECRET=.*/&$(secret)/" -e "s/^JWT_REFRESH_SECRET=.*/&$(secret)/" \
-      "$ROOT/deploy/env.template" > "$ENV_FILE"
-  echo "สร้าง $ENV_FILE พร้อมรหัสฐานข้อมูลและ JWT แบบสุ่มแล้ว"
+echo "== ใบรับรอง MQTT"
+# ออกเองได้ เพราะมีแค่ตู้ของเราที่ต่อเข้ามา server.crt ใช้ฝังในเฟิร์มแวร์เพื่อตรวจ broker ได้
+if [ ! -s "$MOSQUITTO_DIR/server.crt" ]; then
+  mkdir -p "$MOSQUITTO_DIR"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$MQTT_HOST" -addext "subjectAltName=DNS:$MQTT_HOST" \
+    -keyout "$MOSQUITTO_DIR/server.key" -out "$MOSQUITTO_DIR/server.crt" 2>/dev/null
 fi
+
+echo "== ค่าตั้ง"
+[ -f "$ENV_FILE" ] || cp "$ROOT/deploy/env.template" "$ENV_FILE"
+for name in MYSQL_ROOT_PASSWORD MYSQL_PASSWORD JWT_SECRET JWT_REFRESH_SECRET MQTT_PASSWORD; do
+  [ -n "$(env_value "$name")" ] && continue
+  sed -i "/^$name=/d" "$ENV_FILE"
+  echo "$name=$(openssl rand -hex 32)" >> "$ENV_FILE"
+  echo "สุ่ม $name แล้ว"
+done
 
 cat <<EOF
 
-เตรียมเครื่องเสร็จแล้ว เหลือ:
-  1. ใส่ค่า Stripe และ MQTT:            nano $ENV_FILE
-  2. วางใบรับรอง Cloudflare Origin ที่:  $CERT_DIR/origin.pem และ $CERT_DIR/origin.key
-  3. เปิดระบบ:                          bash $ROOT/deploy/update.sh
+เตรียมเครื่องเสร็จแล้ว ถ้าไม่ได้ใช้ GitHub Actions เหลือ:
+  1. ใส่ค่า Stripe และ MQTT_DEVICE_PASSWORD:  nano $ENV_FILE
+  2. วางใบรับรอง Cloudflare Origin ที่:        $CERT_DIR/origin.pem และ $CERT_DIR/origin.key
+  3. เปิดระบบ:                                bash $ROOT/deploy/update.sh
 EOF
