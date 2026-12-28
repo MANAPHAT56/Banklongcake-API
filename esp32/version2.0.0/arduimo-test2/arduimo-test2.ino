@@ -22,10 +22,9 @@ const char* FIRMWARE_VERSION = "2.0.0"; // ลูกค้าสั่งซื�
 const char* CARRIER = "WiFi";
 const char* SIGNAL_TYPE = "WiFi";
 
-// backend ยังไม่มีช่องเก็บค่า RAM/CPU เพิ่มเติม (ดู TELEMETRY.md)
-// false = แสดงทาง Serial เท่านั้น, true = แนบไปกับ heartbeat ด้วย
+// true = แนบค่า RAM/CPU ไปกับ heartbeat ให้หน้า "สถิติบอร์ด" (ดู TELEMETRY.md), false = แสดงทาง Serial เท่านั้น
 #ifndef PUBLISH_RESOURCE_METRICS
-#define PUBLISH_RESOURCE_METRICS false
+#define PUBLISH_RESOURCE_METRICS true
 #endif
 
 // WiFi & MQTT (ค่าจริงอยู่ใน secrets.h)

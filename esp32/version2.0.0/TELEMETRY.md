@@ -25,19 +25,14 @@
 - รวมทุก task ยกเว้น idle และรวมเวลา interrupt ที่แทรกระหว่าง task อื่น interrupt ที่แทรก idle ถูกนับเป็นเวลาว่าง
 - ตัวนับ idle อัปเดตเมื่อสลับ task จึงคลาดเคลื่อนได้เล็กน้อย
 
-## ยังไม่ส่งไป backend: ต้องอนุมัติก่อน
+## ค่า RAM/CPU ที่แนบไปกับ heartbeat
 
-`normalizeTelemetryPayload` รับเฉพาะช่องที่รู้จัก ค่าที่เพิ่มจะถูกทิ้ง และตาราง `machines` ไม่มีคอลัมน์รองรับ จึงปิดไว้ด้วย `PUBLISH_RESOURCE_METRICS false` ทดสอบแล้วว่าถ้าเปิด backend ปัจจุบันทำงานต่อได้ปกติ แต่ไม่เก็บค่า
-
-ข้อความที่เสนอ (ต่อท้าย heartbeat เดิม ตัวเลขเป็นตัวอย่างจากตัวจำลอง):
+เปิดด้วย `PUBLISH_RESOURCE_METRICS true` (ค่าเริ่มต้น) ต่อท้าย heartbeat เดิม ตัวเลขเป็นตัวอย่างจากตัวจำลอง:
 
 ```json
 {"totalHeap":320000,"minFreeHeap":200000,"largestFreeBlock":110000,"heapUsagePercent":25.0,"cpuFreqMhz":240,"cpuUsagePercent":[10.0,25.0]}
 ```
 
-สิ่งที่ backend ต้องเพิ่ม:
+Backend (`machineMetricsService.js`) เก็บใน `machine_metrics` แถวละ 1 ชั่วโมงต่อตู้: RAM ที่เหลือ, RAM ต่ำสุด, CPU แต่ละ core, สัญญาณ WiFi, จำนวนรีสตาร์ต เวลา 00:05 น. ตามเวลาไทยสรุปเป็นรายวัน และลบรายชั่วโมงที่เก่ากว่า 90 วัน
 
-1. รับช่องเหล่านี้ใน `TELEMETRY_FIELDS` และ `normalizeTelemetryPayload`
-2. Prisma migration เพิ่มคอลัมน์ใน `machines` หรือเก็บใน Redis อย่างเดียวถ้าดูแค่ค่าล่าสุด
-3. แสดงในหน้ารายละเอียดตู้ของ Admin
-4. ตั้ง `PUBLISH_RESOURCE_METRICS` เป็น `true`
+ไม่เก็บ `psram*`, `cpuFreqMhz` และ `heapUsagePercent` (คำนวณจาก total กับ free ได้) เฟิร์มแวร์ที่ปิดค่านี้ยังใช้ได้ แต่หน้า Admin จะไม่มีกราฟ CPU
