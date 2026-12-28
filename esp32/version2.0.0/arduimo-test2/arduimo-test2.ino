@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 // Configuration & Metadata
 // ---------------------------------------------------------------------------
-const char* MACHINE_ID = "5";
+const char* MACHINE_ID = "1";
 const char* FIRMWARE_VERSION = "2.0.0"; // ลูกค้าสั่งซื้อผ่าน QR ตู้ทำหน้าที่ปลดล็อกตามคำสั่ง backend ไม่มีเซนเซอร์ประตูแล้ว
 const char* CARRIER = "WiFi";
 const char* SIGNAL_TYPE = "WiFi";
