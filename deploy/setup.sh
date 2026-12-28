@@ -12,10 +12,16 @@ fi
 systemctl enable --now docker cron
 
 echo "== Swap"
+# ใช้ชื่อของเราเอง เพราะบางผู้ให้บริการมี /swapfile ที่ใช้ไม่ได้ติดมากับเครื่อง
+swap=/swapfile-cakebin
 if [ -z "$(swapon --show --noheadings)" ]; then
-  [ -f /swapfile ] || { fallocate -l 2G /swapfile; chmod 600 /swapfile; mkswap /swapfile; }
-  swapon /swapfile
-  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  if ! swapon "$swap" 2>/dev/null; then
+    rm -f "$swap"
+    dd if=/dev/zero of="$swap" bs=1M count=2048 status=none
+    mkswap "$swap" >/dev/null
+    swapon "$swap"
+  fi
+  grep -q "^$swap " /etc/fstab || echo "$swap none swap sw 0 0" >> /etc/fstab
 fi
 
 echo "== สำรองข้อมูลทุกวัน 03:30 UTC (10:30 เวลาไทย)"

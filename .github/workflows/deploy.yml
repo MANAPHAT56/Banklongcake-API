@@ -51,7 +51,7 @@ jobs:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60 # ครั้งแรกต้องดาวน์โหลดหลายร้อย MB
     concurrency: production
     steps:
       - uses: actions/checkout@v4
