@@ -93,7 +93,7 @@ const groups = {
     check('connects with credentials and publishes IDLE', await online(d) && await until(() => b.status.some((s) => s.operationalState === 'IDLE'), 3000));
     check('boot keeps all 12 locks off', d.opens() === 0 && d.gpio().filter((g) => g.level === 0).length === 12);
     const first = b.status[0];
-    check('status carries identity and version', first.machine_id === '5' && first.firmwareVersion === '2.1.0');
+    check('status carries identity and version', first.machine_id === '5' && first.firmwareVersion === '2.1.2');
 
     await b.send(door(5));
     await until(() => pulses(d).length === 1, 5000);
