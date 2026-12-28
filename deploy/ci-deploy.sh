@@ -15,7 +15,18 @@ if [ ${#missing[@]} != 0 ]; then
 fi
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# แสดงสาเหตุในหน้าสรุปของ GitHub Actions โดยไม่ต้องไล่ log
+finish() {
+  code=$?
+  if [ $code != 0 ] && [ -f "$work/remote.log" ]; then
+    reason="$(grep 'ผิดพลาด:' "$work/remote.log" | tail -1 || true)"
+    [ -n "$reason" ] || reason="$(grep -v '^[[:space:]]*$' "$work/remote.log" | tail -5 | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')"
+    echo "::error title=Deploy::$reason"
+  fi
+  rm -rf "$work"
+  exit $code
+}
+trap finish EXIT
 for name in "${required[@]:4}" "${optional[@]}"; do
   value="$(printf %s "${!name:-}" | tr -d '\r\n')" # ค่าที่วางมักมีบรรทัดใหม่ติดท้าย
   [ -z "$value" ] || printf '%s=%s\n' "$name" "$value" >> "$work/values.env"
@@ -28,7 +39,7 @@ SSHPASS="$(printf %s "$SSHPASS" | tr -d '\r\n')"; export SSHPASS
 # เทียบกุญแจของเซิร์ฟเวอร์กับ deploy/known_hosts กันส่งรหัสผ่านให้เครื่องอื่น ลง OS ใหม่ต้องอัปเดตไฟล์นี้
 remote() {
   sshpass -e ssh -o HostKeyAlias=cakebin-server -o UserKnownHostsFile=deploy/known_hosts -o StrictHostKeyChecking=yes \
-    -o PubkeyAuthentication=no -o ConnectTimeout=20 -o ServerAliveInterval=30 "root@$host" "$@"
+    -o PubkeyAuthentication=no -o ConnectTimeout=20 -o ServerAliveInterval=30 "root@$host" "$@" 2>&1 | tee -a "$work/remote.log"
 }
 
 repo="https://github.com/$GITHUB_REPOSITORY.git"
@@ -42,5 +53,5 @@ git reset -q --hard "$2"
 bash deploy/setup.sh </dev/null
 REMOTE
 
-tar -C "$work" -cf - . | remote 'set -e; d=$(mktemp -d); trap "rm -rf $d" EXIT; tar -C "$d" -xf -; bash /root/CakeBin/deploy/configure.sh "$d"'
+tar -C "$work" --exclude=remote.log -cf - . | remote 'set -e; d=$(mktemp -d); trap "rm -rf $d" EXIT; tar -C "$d" -xf -; bash /root/CakeBin/deploy/configure.sh "$d"'
 remote 'bash /root/CakeBin/deploy/update.sh </dev/null'
