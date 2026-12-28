@@ -1,8 +1,8 @@
 // เวลาทั้งหมดนับจากเริ่มทดสอบ คำสั่งแรกของแต่ละช่วงส่งเมื่อเข้าช่วงนั้น
-export const DURATION_MS = 24 * 60 * 60_000;
+export const DURATION_MS = 8 * 60 * 60_000;
 export const PHASES = [
   { name: 'burst', startMs: 0, endMs: 5 * 60_000, everyMs: 10_000 },
-  { name: 'endurance', startMs: 5 * 60_000, endMs: DURATION_MS, everyMs: 10 * 60_000 },
+  { name: 'endurance', startMs: 5 * 60_000, endMs: DURATION_MS, everyMs: 3 * 60_000 },
 ];
 
 const NUM_SLOTS = 12; // NUM_SLOTS ในเฟิร์มแวร์

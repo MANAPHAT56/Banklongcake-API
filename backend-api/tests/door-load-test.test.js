@@ -8,14 +8,15 @@ const ENV = {
   LOADTEST_MACHINE_ID: '1', LOADTEST_SLOT: '12',
 };
 
-test('the door load test sends 30 burst and 144 endurance commands in 24 hours', () => {
+test('the door load test sends 30 burst and 159 endurance commands in 8 hours', () => {
   const schedule = buildSchedule();
   const burst = schedule.filter(({ phase }) => phase === 'burst');
   const endurance = schedule.filter(({ phase }) => phase === 'endurance');
-  assert.deepEqual([schedule.length, burst.length, endurance.length], [174, 30, 144]);
+  assert.deepEqual([schedule.length, burst.length, endurance.length], [189, 30, 159]);
   assert.deepEqual([burst[0].atMs, burst[1].atMs, burst.at(-1).atMs], [0, 10_000, 290_000]);
-  assert.deepEqual([endurance[0].atMs, endurance[1].atMs], [300_000, 900_000]);
-  assert.ok(endurance.at(-1).atMs < DURATION_MS);
+  assert.deepEqual([endurance[0].atMs, endurance[1].atMs], [300_000, 480_000]);
+  assert.equal(DURATION_MS, 8 * 60 * 60_000);
+  assert.equal(endurance.at(-1).atMs, 479 * 60_000);
 });
 
 test('the door load test only accepts one machine, one slot and a protected broker', () => {
