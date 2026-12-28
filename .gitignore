@@ -6,7 +6,8 @@ yarn-debug.log*
 yarn-error.log*
 lerna-debug.log*
 .pnpm-debug.log*
-
+*backend-api-oldversion*
+docs/**/*.png
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
@@ -141,3 +142,8 @@ notest/secrets.h
 notest/arduimo-test2.ino
 /test-esp
 what
+
+# Local only
+/Banklongcake-*/
+/esp32/secrets.h
+/esp32/esp32-code/
