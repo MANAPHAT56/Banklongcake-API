@@ -75,6 +75,11 @@ enum Role {
   ADMIN
 }
 
+enum MetricPeriod {
+  HOUR
+  DAY
+}
+
 enum NotificationType {
   OUT_OF_STOCK
   DOOR_OPEN
@@ -128,6 +133,7 @@ model Machine {
   registrationStatus   MachineRegistrationStatus    @default(UNREGISTERED) @map("registration_status")
   registrationRequests MachineRegistrationRequest[]
   slots                Slot[]
+  metrics              MachineMetric[]
   transactions         Transaction[]
   notifications        Notification[]
   adminLogs            AdminLog[] // 👈 เพิ่มบรรทัดนี้เพื่อผูกกับตารางประวัติ
@@ -143,6 +149,35 @@ model Machine {
   @@index([lastTransactionAt])
   @@index([registrationStatus])
   @@map("machines")
+}
+
+/// สถิติของบอร์ดที่รวมจาก heartbeat ค่าเฉลี่ย = *_sum / samples (CPU ใช้ cpu_samples)
+model MachineMetric {
+  machineId       Int           @map("machine_id")
+  period          MetricPeriod
+  startsAt        DateTime      @map("starts_at")
+  samples         Int
+  freeHeapSum     Float         @map("free_heap_sum")
+  freeHeapMin     Int           @map("free_heap_min")
+  /// จุดต่ำสุดตั้งแต่บูตที่บอร์ดรายงาน
+  lowestFreeHeap  Int?          @map("lowest_free_heap")
+  largestBlockMin Int?          @map("largest_block_min")
+  totalHeap       Int?          @map("total_heap")
+  cpuSamples      Int           @map("cpu_samples")
+  cpu0Sum         Float         @map("cpu0_sum")
+  cpu0Max         Float?        @map("cpu0_max")
+  cpu1Sum         Float         @map("cpu1_sum")
+  cpu1Max         Float?        @map("cpu1_max")
+  rssiSum         Float         @map("rssi_sum")
+  rssiMin         Int           @map("rssi_min")
+  restartCount    Int           @map("restart_count")
+  uptimeMax       Int           @map("uptime_max")
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@id([machineId, period, startsAt])
+  @@index([period, startsAt])
+  @@map("machine_metrics")
 }
 
 model Product {

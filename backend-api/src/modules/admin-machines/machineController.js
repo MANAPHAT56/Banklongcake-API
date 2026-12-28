@@ -12,6 +12,7 @@ import { updateMachineSlot as updateMachineSlotAllocation } from '../../services
 import { parseSlotStatusInput, updateSlotStatus } from '../../services/slotStatusService.js';
 import { publishMachineCommand } from '../../services/mqttService.js';
 import { buildMachineQr } from '../../services/qrService.js';
+import { getMachineMetrics } from '../../services/machineMetricsService.js';
 
 import {
   formatMachineAdmin,
@@ -263,6 +264,15 @@ export async function getMachine(req, res, next) {
     return success(res, {
       machine: applyLatestTelemetry(formatMachineAdmin(machine), latestTelemetry),
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getMachineMetricsHistory(req, res, next) {
+  try {
+    const machine = await findMachineByUuid(req.params.uuid);
+    return success(res, await getMachineMetrics(machine.id, req.query.range));
   } catch (err) {
     next(err);
   }

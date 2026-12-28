@@ -19,6 +19,7 @@ import {
   getMachinesForHeartbeatSeed,
 } from '../services/machineService.js';
 import { storeLatestTelemetry } from './telemetryService.js';
+import { recordMetrics } from './machineMetricsService.js';
 import { recordDispenseResult } from './dispenseResultService.js';
 import {
   broadcastMachineStatus,
@@ -206,7 +207,7 @@ function attachClientListeners(mqttClient) {
     startHeartbeatChecker();
   });
 
-  mqttClient.on('message', async (topic, message) => {
+  mqttClient.on('message', async (topic, message, packet) => {
     const parts = topic.split('/');
 
     if (parts.length !== 3 || parts[2] !== 'status') {
@@ -259,6 +260,15 @@ function attachClientListeners(mqttClient) {
           'Failed to cache machine telemetry in Redis',
           { machineId, message: err.message },
         );
+      }
+
+      // retain = ข้อความเก่าที่ broker ส่งซ้ำตอนต่อใหม่ ไม่ใช่ค่าที่เพิ่งวัด
+      if (!packet?.retain) {
+        await recordMetrics(machineId, payload).catch((err) => logMqttError(
+          'mqtt.metrics_failed',
+          'Failed to store machine metrics',
+          { machineId, message: err.message },
+        ));
       }
 
       if (telemetry) {

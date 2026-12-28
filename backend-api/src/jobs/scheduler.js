@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { expireTransactions } from '../workers/expireTransactionsWorker.js';
 import { reconcileStripePayouts, exportPayoutsToExcel } from '../workers/stripePayoutWorker.js';
+import { rollUpDailyMetrics } from '../services/machineMetricsService.js';
 import { logger } from '../lib/logger.js';
 
 export function startScheduler() {
@@ -35,6 +36,18 @@ export function startScheduler() {
         'scheduler.stripe_payouts_export_failed',
         err.message,
       );
+    }
+  }, {
+    timezone: "Asia/Bangkok"
+  });
+
+  // Summarize board metrics at 00:05 Asia/Bangkok, after the last hour of the day has closed
+  cron.schedule('5 0 * * *', async () => {
+    try {
+      const { days, deleted } = await rollUpDailyMetrics();
+      logger.info('scheduler.machine_metrics_rolled_up', `Stored ${days} daily rows, deleted ${deleted} hourly rows`);
+    } catch (err) {
+      logger.error('scheduler.machine_metrics_failed', err.message);
     }
   }, {
     timezone: "Asia/Bangkok"

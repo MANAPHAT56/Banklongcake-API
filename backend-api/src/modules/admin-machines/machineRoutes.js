@@ -3,6 +3,7 @@ import {
   createMachine,
   deleteMachine,
   getMachine,
+  getMachineMetricsHistory,
   getMachineQr,
   listMachines,
   restoreMachine,
@@ -20,6 +21,7 @@ router.get('/machines', listMachines);
 router.post('/machines', createMachine);
 router.get('/machines/:uuid', getMachine);
 router.get('/machines/:uuid/qr', getMachineQr);
+router.get('/machines/:uuid/metrics', getMachineMetricsHistory);
 router.patch('/machines/:uuid', updateMachine);
 router.delete('/machines/:uuid', deleteMachine);
 router.post('/machines/:uuid/restore', restoreMachine);
