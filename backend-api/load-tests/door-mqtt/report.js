@@ -47,10 +47,10 @@ export function summarize(events) {
     device_restarted: of('device_restarted').length,
   };
   const expected = started?.expected ?? 0;
+  const slots = [...new Set(publishes.map(({ slot }) => slot).filter(Boolean))].sort((a, b) => a - b);
   return {
     test_id: events[0]?.test_id ?? null,
     machine_id: started?.machine_id ?? null,
-    slot: started?.slot ?? null,
     broker: started?.broker ?? null,
     firmware: of('heartbeat')[0]?.firmware ?? null,
     started_at: started?.timestamp ?? null,
@@ -61,6 +61,7 @@ export function summarize(events) {
     expected,
     total,
     phases: { burst: count(publishes.filter(({ phase }) => phase === 'burst')), endurance: count(publishes.filter(({ phase }) => phase === 'endurance')) },
+    slots: slots.map((slot) => ({ slot, ...count(publishes.filter((item) => item.slot === slot)) })),
     response_ms: stats(of('ack').map(({ response_ms }) => response_ms)),
     late_answers: of('ack').filter(({ response_ms }) => response_ms > ACK_TIMEOUT_MS).length,
     broker_ms: stats(publishes.filter(({ result }) => result === 'CONFIRMED').map(({ broker_ms }) => broker_ms)),
@@ -68,7 +69,7 @@ export function summarize(events) {
     free_heap: heaps.length ? { first: heaps[0], lowest: Math.min(...heaps), last: heaps.at(-1) } : null,
     passed: finished?.reason === 'COMPLETED' && expected > 0 && total.completed === expected && total.rejected === 0 && disruptions.device_restarted === 0,
     errors: events.filter(({ event, error }) => error && event !== 'finished')
-      .map(({ timestamp, event, sequence, command_id, error }) => ({ timestamp, event, sequence, command_id, error })),
+      .map(({ timestamp, event, sequence, slot, command_id, error }) => ({ timestamp, event, sequence, slot, command_id, error })),
   };
 }
 
@@ -80,8 +81,10 @@ export function toMarkdown(summary, { running = false } = {}) {
   const outcome = running ? 'กำลังทำงาน' : OUTCOMES[summary.outcome] ?? 'ถูกปิดกลางคัน (ไม่มีบันทึกการจบ)';
   const verdict = summary.passed ? '**ผ่าน** ตู้ทำครบทุกคำสั่งและไม่รีสตาร์ท' : '**ยังไม่ผ่าน**';
   const errors = summary.errors.slice(0, HIDDEN_ERRORS)
-    .map((item) => `- ${time(item.timestamp)} \`${item.event}\`${item.sequence ? ` คำสั่งที่ ${item.sequence}` : ''}${item.command_id ? ` (${item.command_id})` : ''}: ${item.error}`);
+    .map((item) => `- ${time(item.timestamp)} \`${item.event}\`${item.sequence ? ` คำสั่งที่ ${item.sequence}` : ''}${item.slot ? ` ช่อง ${item.slot}` : ''}${item.command_id ? ` (${item.command_id})` : ''}: ${item.error}`);
   if (summary.errors.length > HIDDEN_ERRORS) errors.push(`- อีก ${summary.errors.length - HIDDEN_ERRORS} รายการอยู่ใน events.jsonl`);
+
+  const slots = summary.slots.map((item) => `| ${item.slot} | ${item.sent} | ${item.opened} | ${item.completed} | ${item.rejected} | ${item.unanswered} |`);
 
   return `# ผลทดสอบเปิดประตูผ่าน MQTT
 
@@ -90,7 +93,7 @@ ${running ? 'ผลระหว่างทาง' : verdict}
 | เรื่อง | ค่า |
 |---|---|
 | test_id | ${summary.test_id} |
-| ตู้ / ช่อง | ${summary.machine_id ?? '-'} / ${summary.slot ?? '-'} |
+| ตู้ | ${summary.machine_id ?? '-'} |
 | เฟิร์มแวร์ | ${summary.firmware ?? '-'} |
 | Broker | ${summary.broker ?? '-'} |
 | เริ่ม | ${time(summary.started_at)} |
@@ -113,6 +116,12 @@ ${row('ตู้ปฏิเสธ', 'rejected')}
 ${row('ตู้ไม่ตอบเลย', 'unanswered')}
 
 "ตู้ตอบว่าเปิด" คือจ่ายไฟกลอนแล้ว ไม่ได้ยืนยันว่าประตูเปิดจริง
+
+## แยกตามช่อง
+
+| ช่อง | ถึงกำหนดส่งแล้ว | ตู้ตอบว่าเปิด | ตู้ตัดไฟกลอนแล้ว | ตู้ปฏิเสธ | ตู้ไม่ตอบเลย |
+|---|---|---|---|---|---|
+${slots.join('\n')}
 
 ## เวลาและการเชื่อมต่อ
 

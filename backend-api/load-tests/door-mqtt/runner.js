@@ -53,7 +53,7 @@ function publishOnce(client, topic, payload, signal) {
  * phases และ durationMs เปลี่ยนได้เฉพาะจากชุดทดสอบ ไม่มีตัวเลือกนี้ในคำสั่ง start
  */
 export async function runLoadTest({ config, testId, log, signal, phases = PHASES, durationMs = DURATION_MS }) {
-  const { machineId, slot } = config;
+  const { machineId } = config;
   const commandTopic = `vending/${machineId}/command`;
   const statusTopic = `vending/${machineId}/status`;
   const schedule = buildSchedule(phases);
@@ -99,7 +99,7 @@ export async function runLoadTest({ config, testId, log, signal, phases = PHASES
   function recordResult({ commandId, operationalState, errorMessage }) {
     const command = commands.get(commandId);
     if (!command) return;
-    const fields = { sequence: command.sequence, phase: command.phase, command_id: commandId, response_ms: Date.now() - command.sentAt };
+    const fields = { sequence: command.sequence, phase: command.phase, slot: command.slot, command_id: commandId, response_ms: Date.now() - command.sentAt };
     if (operationalState === 'ERROR') {
       command.answered = true;
       log('device_error', { ...fields, error: errorMessage ?? 'unknown' });
@@ -165,8 +165,8 @@ export async function runLoadTest({ config, testId, log, signal, phases = PHASES
     if (Math.abs(skew) > MAX_CLOCK_SKEW_MS) throw new Error(`นาฬิกาเครื่องนี้ต่างจากตู้ ${Math.round(skew / 1000)} วินาที ตั้งเวลาให้ตรงก่อน`);
   }
 
-  async function send({ sequence, phase }, scheduledAt) {
-    const fields = { sequence, phase, scheduled_at: new Date(scheduledAt).toISOString() };
+  async function send({ sequence, phase, slot }, scheduledAt) {
+    const fields = { sequence, phase, slot, scheduled_at: new Date(scheduledAt).toISOString() };
     if (Date.now() - scheduledAt > LATE_LIMIT_MS) {
       // ไม่ส่งย้อนหลัง ประตูจะได้ไม่เปิดรัวหลังเครื่องหลับ
       log('publish', { ...fields, result: 'MISSED', error: 'The computer was asleep or too busy' });
@@ -174,7 +174,7 @@ export async function runLoadTest({ config, testId, log, signal, phases = PHASES
     }
     const commandId = randomUUID();
     const sentAt = Date.now();
-    const command = { sequence, phase, sentAt, answered: false };
+    const command = { sequence, phase, slot, sentAt, answered: false };
     commands.set(commandId, command); // ตู้อาจตอบก่อน broker ยืนยัน
     // รูปแบบเดียวกับ publishOpenDoorByCustomer ไม่มี adminId เพราะไม่มีแอดมินสั่ง
     const payload = JSON.stringify({
@@ -188,14 +188,14 @@ export async function runLoadTest({ config, testId, log, signal, phases = PHASES
       return; // ถ้าตู้ได้รับจริง ผลจะยังถูกบันทึกจากข้อความของตู้
     }
     setTimeout(() => {
-      if (!command.answered && !signal.aborted) log('ack_timeout', { sequence, phase, command_id: commandId, error: `No answer in ${ACK_TIMEOUT_MS} ms` });
+      if (!command.answered && !signal.aborted) log('ack_timeout', { sequence, phase, slot, command_id: commandId, error: `No answer in ${ACK_TIMEOUT_MS} ms` });
     }, ACK_TIMEOUT_MS).unref();
   }
 
   try {
     await prepare();
     const startedAt = Date.now();
-    log('started', { machine_id: machineId, slot, broker: new URL(config.brokerUrl).host, topic: commandTopic, expected: schedule.length, ends_at: new Date(startedAt + durationMs).toISOString() });
+    log('started', { machine_id: machineId, broker: new URL(config.brokerUrl).host, topic: commandTopic, expected: schedule.length, ends_at: new Date(startedAt + durationMs).toISOString() });
     for (const item of schedule) {
       await waitUntil(startedAt + item.atMs);
       signal.throwIfAborted();

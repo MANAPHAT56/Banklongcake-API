@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { buildSchedule, DURATION_MS, readConfig } from './config.js';
+import { buildSchedule, DURATION_MS, NUM_SLOTS, readConfig } from './config.js';
 import { summarize, toMarkdown } from './report.js';
 import { runLoadTest } from './runner.js';
 
@@ -62,7 +62,7 @@ async function start(confirmedMachine) {
   if (fs.existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
   const config = readConfig();
   if (confirmedMachine !== String(config.machineId)) {
-    throw new Error(`คำสั่งนี้จะเปิดช่อง ${config.slot} ของตู้ ${config.machineId} จริง ${buildSchedule().length} ครั้งใน ${DURATION_MS / 3_600_000} ชั่วโมง\nถ้าเอาสินค้าออกและเตรียมตู้แล้ว ให้รัน: start --confirm-machine ${config.machineId}`);
+    throw new Error(`คำสั่งนี้จะไล่เปิดช่อง 1 ถึง ${NUM_SLOTS} ของตู้ ${config.machineId} จริง รวม ${buildSchedule().length} ครั้งใน ${DURATION_MS / 60_000} นาที\nถ้าเอาสินค้าออกและเตรียมตู้แล้ว ให้รัน: start --confirm-machine ${config.machineId}`);
   }
 
   const testId = `door-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-m${config.machineId}`;
@@ -89,7 +89,7 @@ async function start(confirmedMachine) {
     if (fs.existsSync(stopFile(config.machineId))) controller.abort('stop command');
   }, POLL_MS);
 
-  console.log(`เริ่ม ${testId}: ตู้ ${config.machineId} ช่อง ${config.slot} รอ heartbeat จากตู้ก่อนส่งคำสั่งแรก`);
+  console.log(`เริ่ม ${testId}: ตู้ ${config.machineId} รอ heartbeat จากตู้ก่อนส่งคำสั่งแรก`);
   try {
     await runLoadTest({ config, testId, log, signal: controller.signal });
   } finally {
